@@ -6,6 +6,7 @@ import { GAIT_SPEED } from './locomotion.js';
 const EYE = 1.56;
 const ACCEL = 24; // 米每二次方秒，从站着到跑满大约 0.17 秒
 const DECEL = 30;
+const BRAKE_DECEL = 20; // 冲刺急停滑得久一点，大约一米
 const GRAVITY = 16;
 const JUMP = 5.9;
 const JOY_MAX = 34; // 摇杆能推多远，像素
@@ -98,6 +99,24 @@ export function createPlayer({ camera, canvas }) {
   }
 
   // ---------------------------------------------------------------- 每帧
+  // 冲刺时松手要急停，先松冲刺键再松方向键也算。松手太短的不算：换方向时按键之间、摇杆经过正中间都会空一下。
+  // 算不算在松手那一帧就定下来，画面卡一下也不会漏掉
+  const stop = { sinceSprint: 1, idle: -1, armed: false, sliding: false };
+  function brakesNow(delta, wants) {
+    stop.sinceSprint = wants && gait === 'sprint' && speed > 4.5 ? 0 : stop.sinceSprint + delta;
+    if (wants) {
+      Object.assign(stop, { idle: -1, armed: false, sliding: false });
+      return false;
+    }
+    if (stop.idle < 0) {
+      stop.idle = 0;
+      stop.armed = stop.sliding = stop.sinceSprint < 0.15;
+    } else stop.idle += delta;
+    if (!stop.armed || stop.idle < (stickPointer === null ? 0.045 : 0.12)) return false; // 手指还按着摇杆就多等一会儿
+    stop.armed = false;
+    return pos.y === 0;
+  }
+
   function move(delta) {
     let forward = -joy.y;
     let strafe = joy.x;
@@ -117,7 +136,8 @@ export function createPlayer({ camera, canvas }) {
       dir.x = (-Math.sin(yaw) * forward + Math.cos(yaw) * strafe) / push;
       dir.z = (-Math.cos(yaw) * forward - Math.sin(yaw) * strafe) / push;
     }
-    speed += clamp((wants ? GAIT_SPEED[gait] : 0) - speed, -DECEL * delta, ACCEL * delta);
+    const braked = brakesNow(delta, wants); // 只在开始急停的那一帧是真
+    speed += clamp((wants ? GAIT_SPEED[gait] : 0) - speed, -(stop.sliding ? BRAKE_DECEL : DECEL) * delta, ACCEL * delta);
 
     if (speed > 0.01) {
       const step = speed * delta;
@@ -135,7 +155,7 @@ export function createPlayer({ camera, canvas }) {
       pos.y = Math.max(0, pos.y + velY * delta);
       if (pos.y === 0) velY = 0;
     }
-    return { pos, facing, velY, gait, speed, moving: wants || speed > 1.5, airborne: velY > 0.25 || pos.y > 0.14 };
+    return { pos, facing, velY, gait, speed, pushing: wants, braked, moving: wants || speed > 1.5, airborne: velY > 0.25 || pos.y > 0.14 };
   }
 
   const target = new THREE.Vector3();
@@ -160,6 +180,7 @@ export function createPlayer({ camera, canvas }) {
   function reset() {
     pos.copy(SPAWN);
     velY = speed = facing = yaw = 0;
+    Object.assign(stop, { sinceSprint: 1, armed: false });
   }
 
   return {

@@ -5,7 +5,7 @@ import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { CHARACTER } from './character.js';
 import { downloadModel, localUrl } from './hall-files.js';
 import { createIdleClip } from './idle.js';
-import { createLocomotionActions, GAIT_SPEED } from './locomotion.js';
+import { brakeFor, createLocomotionActions, GAIT_SPEED } from './locomotion.js';
 import { createSkirtLegs } from './skirt-legs.js';
 import { applyToon } from './toon.js';
 import { createWind } from './wind.js';
@@ -101,12 +101,13 @@ export function createAvatar({ scene, camera, warmUp, onChange }) {
   }
 
   let landUntil = 0;
+  const brake = { name: '', until: 0 }; // 急停放到什么时候
   let wasAirborne = false;
   let lean = 0;
   let lastFacing = 0;
   let fresh = true; // 刚换上模型的第一帧
 
-  function update(delta, elapsed, { pos, facing, velY, gait, speed, moving, airborne }) {
+  function update(delta, elapsed, { pos, facing, velY, gait, speed, pushing, braked, moving, airborne }) {
     root.position.copy(pos);
     root.rotation.y = facing;
     if (!body) return standIn.update(elapsed, moving);
@@ -118,7 +119,13 @@ export function createAvatar({ scene, camera, warmUp, onChange }) {
 
     if (wasAirborne && !airborne && !moving) landUntil = elapsed + 0.34;
     wasAirborne = airborne;
+    if (pushing || airborne) brake.until = 0;
+    else if (braked) {
+      brake.name = brakeFor(actions[gait].time / actions[gait].getClip().duration); // 哪条腿在前就用哪条腿撑住
+      brake.until = elapsed + actions[brake.name].getClip().duration;
+    }
     if (airborne) play('jump', 0.1);
+    else if (elapsed < brake.until) play(brake.name, 0.1);
     else if (moving) {
       landUntil = 0;
       play(gait, 0.16);

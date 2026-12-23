@@ -154,11 +154,13 @@ const FINGER_CURL = [
   ['Little', 0.48, 0.42],
 ];
 
-function addFingers(pose, k = 1) {
+/** k scales the relaxed curl; `fist` (0..1) closes the hand towards a loose fist. */
+function addFingers(pose, k = 1, fist = 0) {
   for (const [side, s] of [['left', 1], ['right', -1]]) {
     for (const [name, a, b] of FINGER_CURL) {
-      pose[`${side}${name}Proximal`] = rot(Z, s * a * k);
-      pose[`${side}${name}Intermediate`] = rot(Z, s * b * k);
+      pose[`${side}${name}Proximal`] = rot(Z, s * (a * k * (1 - fist) + (0.75 + a * 0.5) * fist));
+      pose[`${side}${name}Intermediate`] = rot(Z, s * (b * k * (1 - fist) + (1.05 + b * 0.5) * fist));
+      pose[`${side}${name}Distal`] = rot(Z, s * 0.6 * fist);
     }
     pose[`${side}ThumbProximal`] = rot(Z, s * 0.18);
   }
@@ -180,6 +182,42 @@ function setTorso(pose, { lean, yaw = 0, roll = 0, look = 0 }) {
   pose.upperChest = mul(rot(Y, yaw * 0.25), rot(Z, roll * 0.2), rot(X, -lean * 0.2));
   pose.neck = rot(X, look * 0.45);
   pose.head = rot(X, look * 0.55);
+}
+
+/**
+ * Pelvis to head for a running body. Every bone leans straight ahead first and then twists around its own spine
+ * axis; twisting first would swing the leaning torso, and the head with it, from side to side.
+ */
+function setRunningTorso(pose, rig, g, cycle, mid) {
+  const hipYaw = -g.hips.yaw * cycle;
+  const hipRoll = -g.hips.roll * mid;
+  const lean = g.hips.lean + g.chest.lean;
+  const at = (l, y, r = 0) => mul(rot(X, -l * DEG), rot(Y, y * DEG), rot(Z, r * DEG));
+  const between = (a, b, k) => a + (b - a) * k;
+  const shoulderYaw = (g.chest.yaw - g.hips.yaw) * cycle;
+  const shoulderRoll = (g.chest.roll - g.hips.roll) * mid;
+  const spine = (k) => at(g.hips.lean + g.chest.lean * k, between(hipYaw, shoulderYaw, k), between(hipRoll, shoulderRoll, k));
+  // Twisting a leaning chest dips one shoulder; turning it about the vertical instead keeps the shoulders level
+  const level = mul(rot(Y, shoulderYaw * DEG), rot(X, -lean * DEG), rot(Z, shoulderRoll * DEG));
+  const world = [
+    ['spine', spine(0.45)],
+    ['chest', spine(0.8)],
+    ['upperChest', spine(1).slerp(level, 0.6)],
+    ['neck', at(lean - g.look * 0.45, shoulderYaw * 0.3)],
+    ['head', at(lean - g.look, 0)],
+  ];
+  pose.hips = at(g.hips.lean, hipYaw, hipRoll);
+  let parent = pose.hips;
+  let drift = 0;
+  for (const [bone, q] of world) {
+    const node = rig.node(bone);
+    if (!node) continue;
+    const p = node.position;
+    drift += new THREE.Vector3(p.x * rig.flip, p.y, p.z * rig.flip).applyQuaternion(parent).x;
+    pose[bone] = parent.clone().invert().multiply(q);
+    parent = q;
+  }
+  return drift; // how far the head ends up beside the hips
 }
 
 function buildClip(rig, name, duration, frames, poseAt) {
@@ -226,34 +264,42 @@ const GAITS = {
     chest: { lean: 1, yaw: 11, roll: 5 },
     arm: { bias: 0, amp: 17, lower: 65, flex: 14, flexAmp: 9, twist: 4, open: 16, out: 16 },
     look: 2,
+    fist: 0,
+    steady: 0, // 1: the pelvis moves instead of the head
   },
   run: {
-    period: 0.56,
-    duty: 0.245,
-    front: 0.44,
-    drop: 0.1,
-    bounce: 0.035,
-    footX: 0.45,
-    pitch: { land: 0, flatFrom: 0.05, flatTo: 0.42, off: 58, swing: [[0.28, 88], [0.6, 42], [0.88, 4]] },
-    swing: [[0.3, -0.42, 0.38], [0.6, 0.06, 0.3], [0.86, 0.32, 0.1]],
-    hips: { lean: 7, yaw: 9, roll: 4, sway: 0.008 },
-    chest: { lean: 9, yaw: 19, roll: 5 },
-    arm: { bias: -10, amp: 32, lower: 60, flex: 74, flexAmp: 12, twist: -2, open: 11, out: 22 },
-    look: 13,
+    period: 0.66,
+    duty: 0.235,
+    front: 0.43,
+    drop: 0.13,
+    bounce: 0.045,
+    footX: 0.3,
+    pitch: { land: 3, flatFrom: 0.06, flatTo: 0.45, off: 58, swing: [[0.28, 94], [0.6, 58], [0.88, 10]] },
+    swing: [[0.26, -0.52, 0.33], [0.6, -0.08, 0.3], [0.86, 0.34, 0.09]],
+    hips: { lean: 11, yaw: 8, roll: 1.5, sway: 0.004 },
+    chest: { lean: 14, yaw: 16, roll: 1.5 },
+    // Arms stay close to the ribs; the elbow folds on the way forward and nearly opens behind the body
+    arm: { bias: -5, amp: 27, lower: 74, flex: 57, flexAmp: 30, twist: -10, open: 4, out: 14 },
+    look: 21,
+    fist: 0.7,
+    steady: 0.8,
   },
   sprint: {
-    period: 0.49,
-    duty: 0.195,
-    front: 0.45,
-    drop: 0.135,
-    bounce: 0.036,
-    footX: 0.35,
-    pitch: { land: 6, flatFrom: 0.08, flatTo: 0.35, off: 64, swing: [[0.28, 98], [0.58, 52], [0.88, 8]] },
-    swing: [[0.3, -0.48, 0.44], [0.58, 0.1, 0.4], [0.86, 0.36, 0.14]],
-    hips: { lean: 14, yaw: 11, roll: 4, sway: 0.006 },
-    chest: { lean: 17, yaw: 24, roll: 5 },
-    arm: { bias: -10, amp: 44, lower: 62, flex: 86, flexAmp: 14, twist: 0, open: 13, out: 24 },
-    look: 25,
+    period: 0.51,
+    duty: 0.215,
+    front: 0.42,
+    drop: 0.16,
+    bounce: 0.04,
+    footX: 0.28,
+    pitch: { land: 8, flatFrom: 0.08, flatTo: 0.4, off: 66, swing: [[0.28, 106], [0.58, 72], [0.88, 14]] },
+    swing: [[0.27, -0.58, 0.45], [0.58, -0.14, 0.43], [0.86, 0.36, 0.13]],
+    hips: { lean: 21, yaw: 9, roll: 1.5, sway: 0.003 },
+    chest: { lean: 25, yaw: 18, roll: 1.5 },
+    // Behind the body the bent elbow keeps the hand down at the hip instead of up in the air
+    arm: { bias: 3, amp: 38, lower: 74, flex: 65, flexAmp: 25, twist: -8, open: 6, out: 12 },
+    look: 39,
+    fist: 0.4,
+    steady: 0.8,
   },
 };
 
@@ -317,21 +363,8 @@ function createGaitClip(rig, name) {
       rig.hipsY - g.drop * L - g.bounce * L * Math.cos(2 * TAU * (phase - D / 2)),
       0
     );
-    const hipsQ = mul(
-      rot(Y, -g.hips.yaw * DEG * cycle),
-      rot(Z, -g.hips.roll * DEG * mid),
-      rot(X, -g.hips.lean * DEG)
-    );
-    pose.hips = hipsQ;
-    setTorso(pose, {
-      lean: g.chest.lean * DEG,
-      yaw: g.chest.yaw * DEG * cycle,
-      roll: g.chest.roll * DEG * mid,
-      look: g.look * DEG,
-    });
-    // Head keeps facing forward while the shoulders twist
-    pose.neck.premultiply(rot(Y, -(g.chest.yaw - g.hips.yaw) * 0.5 * DEG * cycle));
-    pose.head.premultiply(rot(Y, -(g.chest.yaw - g.hips.yaw) * 0.5 * DEG * cycle));
+    hipsPos.x -= setRunningTorso(pose, rig, g, cycle, mid) * g.steady;
+    const hipsQ = pose.hips;
 
     for (const [side, offset, dir] of [['left', 0, -1], ['right', 0.5, 1]]) {
       const u = (phase + offset) % 1;
@@ -360,7 +393,7 @@ function createGaitClip(rig, name) {
         twist: (g.arm.twist * (0.6 + 0.4 * armFwd) + g.arm.out * back) * DEG,
       });
     }
-    addFingers(pose, name === 'walk' ? 1 : 1.25);
+    addFingers(pose, 1, g.fist);
     return { hipsPos, pose };
   });
   clip.userData = worst;
@@ -440,7 +473,85 @@ function createLandClip(rig) {
   });
 }
 
-/** Creates walk / run / sprint (looping) and jump / land (one-shot) actions, or null for an incomplete rig. */
+// ---------------------------------------------------------------- stopping after a sprint
+
+// Offsets are fractions of leg length, + forward. The front foot stays where the character will stand; the
+// hips drop behind it and then rise over it, so nothing slides once the character has stopped moving.
+const BRAKE_KEYS = {
+  //         t:  sprint, lunge, held,  rising, standing
+  t: [0, 0.13, 0.42, 0.68, 0.92],
+  hipsF: [0, -0.08, -0.09, -0.04, 0],
+  drop: [0.16, 0.12, 0.11, 0.05, 0.004],
+  lean: [34, 16, 11, 8, 1],
+  look: [28, 12, 7, 5, 1],
+  yaw: [0, 13, 12, 5, 0],
+  frontF: [0.3, 0.1, 0.05, 0.02, 0],
+  frontPitch: [4, -7, 0, 0, 0],
+  rearF: [-0.6, -0.5, -0.46, -0.24, 0],
+  rearLift: [0.2, 0, 0, 0.05, 0],
+  rearPitch: [70, 58, 52, 34, 0],
+  // front = the arm on the side of the front leg
+  swingFront: [-20, -34, -26, -8, 0],
+  swingRear: [30, 24, 20, 8, 0],
+  lower: [74, 52, 54, 64, 70],
+  fist: [0.4, 0.1, 0, 0, 0],
+  flexFront: [26, 24, 22, 12, 6],
+  flexRear: [70, 52, 46, 22, 6],
+};
+
+/** Lunge that catches a sprint, then rises to standing; `front` is the leading leg. */
+function createBrakeClip(rig, name, front) {
+  const k = BRAKE_KEYS;
+  const curve = {};
+  for (const key of Object.keys(k)) if (key !== 't') curve[key] = pchip(k.t.map((t, i) => [t, k[key][i]]));
+  const duration = k.t[k.t.length - 1];
+  const L = rig.legs.left.len;
+  const turn = front === 'left' ? -1 : 1; // the pelvis follows the front leg
+  let worst = { reach: 0, phase: 0 };
+  const clip = buildClip(rig, name, duration, 46, (f) => {
+    const at = (key) => curve[key](f * duration);
+    const pose = {};
+    const hipsPos = new THREE.Vector3(0, rig.hipsY - at('drop') * L, -at('hipsF') * L);
+    pose.hips = mul(rot(Y, turn * at('yaw') * DEG), rot(X, -at('lean') * 0.45 * DEG));
+    setTorso(pose, { lean: at('lean') * 0.55 * DEG, yaw: -turn * at('yaw') * DEG, look: at('look') * DEG });
+    for (const [side, dir] of [['left', -1], ['right', 1]]) {
+      const lead = side === front;
+      const leg = rig.legs[side];
+      const a = at(lead ? 'frontPitch' : 'rearPitch') * DEG;
+      const heel = new THREE.Vector3(0, -leg.restAnkle.y, 0.03);
+      const pivot = a >= 0 ? leg.toe : heel;
+      const ankle = new THREE.Vector3(0, leg.restAnkle.y, 0)
+        .add(pivot)
+        .add(pivot.clone().negate().applyQuaternion(rot(X, -a)));
+      ankle.x = leg.restAnkle.x;
+      ankle.y += lead ? 0 : at('rearLift') * L;
+      ankle.z += leg.restAnkle.z - at(lead ? 'frontF' : 'rearF') * L;
+      const reach = leg.root.clone().applyQuaternion(pose.hips).add(hipsPos).distanceTo(ankle) / leg.len;
+      if (reach > worst.reach) worst = { reach, phase: f };
+      const ik = solveLeg(leg, hipsPos, pose.hips, ankle, mul(rot(Y, dir * -5 * DEG), rot(X, -a)));
+      pose[`${side}UpperLeg`] = ik.upper;
+      pose[`${side}LowerLeg`] = ik.lower;
+      pose[`${side}Foot`] = ik.foot;
+      pose[`${side}Toes`] = rot(X, Math.min(Math.max(a, 0), 40 * DEG) * 0.7);
+      setArm(pose, side, {
+        swing: at(lead ? 'swingFront' : 'swingRear') * DEG,
+        lower: at('lower') * DEG,
+        flex: at(lead ? 'flexFront' : 'flexRear') * DEG,
+      });
+    }
+    addFingers(pose, 0.7, at('fist'));
+    return { hipsPos, pose };
+  });
+  clip.userData = worst;
+  return clip;
+}
+
+/** Which stop to play for a sprint interrupted at `phase` (0..1): the one whose front leg is already ahead. */
+export function brakeFor(phase) {
+  return phase < 0.25 || phase > 0.75 ? 'brakeLeft' : 'brakeRight';
+}
+
+/** Creates walk / run / sprint (looping) and jump / land / brake (one-shot) actions, or null for an incomplete rig. */
 export function createLocomotionActions(mixer, vrm) {
   const rig = readRig(vrm);
   if (!rig) return null;
@@ -448,7 +559,12 @@ export function createLocomotionActions(mixer, vrm) {
   for (const name of Object.keys(GAITS)) {
     actions[name] = mixer.clipAction(createGaitClip(rig, name)).setLoop(THREE.LoopRepeat, Infinity);
   }
-  for (const [name, clip] of [['jump', createJumpClip(rig)], ['land', createLandClip(rig)]]) {
+  for (const [name, clip] of [
+    ['jump', createJumpClip(rig)],
+    ['land', createLandClip(rig)],
+    ['brakeLeft', createBrakeClip(rig, 'game_brake_left', 'left')],
+    ['brakeRight', createBrakeClip(rig, 'game_brake_right', 'right')],
+  ]) {
     actions[name] = mixer.clipAction(clip).setLoop(THREE.LoopOnce, 1);
     actions[name].clampWhenFinished = true;
   }

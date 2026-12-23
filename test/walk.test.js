@@ -101,6 +101,38 @@ test('按 C 从跑变成走，按住 Shift 是冲刺', () => {
   assert.ok(walk.speed < run.speed && run.speed < sprint.speed);
 });
 
+// 按一串键，每步写明按下或松开哪些、过多久；返回急停了几次。hitch：每隔几帧卡一下
+function countBrakes(steps, hitch = 0) {
+  const listeners = {};
+  globalThis.window.addEventListener = (type, fn) => { listeners[type] = fn; };
+  const player = newPlayer();
+  globalThis.window.addEventListener = () => {};
+  let brakes = 0;
+  let frame = 0;
+  for (const [down, up, seconds] of steps) {
+    down.forEach((code) => player.press(code));
+    up.forEach((code) => listeners.keyup({ code }));
+    for (let t = 0; t < seconds - 1e-9;) {
+      const delta = hitch && frame++ % hitch === 0 ? 0.05 : FRAME;
+      if (player.move(delta).braked) brakes += 1;
+      t += delta;
+    }
+  }
+  return brakes;
+}
+
+test('冲刺时松手急停一次，别的松手不急停', () => {
+  const go = [['KeyA', 'ShiftLeft'], [], 0.6];
+  for (const hitch of [0, 2, 3, 5]) { // 画面卡不卡都要对
+    assert.equal(countBrakes([go, [[], ['KeyA', 'ShiftLeft'], 1]], hitch), 1, '一起松开');
+    assert.equal(countBrakes([go, [[], ['ShiftLeft'], 0.04], [[], ['KeyA'], 1]], hitch), 1, '先松冲刺键');
+    assert.equal(countBrakes([go, [[], ['ShiftLeft'], 0.4], [[], ['KeyA'], 1]], hitch), 0, '松了冲刺键又跑了一会儿');
+    assert.equal(countBrakes([[['KeyA'], [], 0.6], [[], ['KeyA'], 1]], hitch), 0, '跑步松手');
+  }
+  assert.equal(countBrakes([go, [[], ['KeyA'], 0.03], [['KeyD'], [], 0.5]]), 0, '换方向时空了一下');
+  assert.equal(countBrakes([go, [['Space'], [], 0.1], [[], ['KeyA', 'ShiftLeft'], 1]]), 0, '在空中松手');
+});
+
 test('重置会回到开始的位置', () => {
   const player = newPlayer();
   player.press('KeyD');
