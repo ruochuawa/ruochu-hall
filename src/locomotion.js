@@ -1,0 +1,456 @@
+// Game-style locomotion generated for any VRM humanoid.
+//
+// Feet are planned first (a planted foot moves backward at exactly the gait speed), then the legs are
+// solved with two-bone IK, so feet never slide as long as playback rate = actual speed / GAIT_SPEED.
+//
+// All poses are authored in one canonical frame: facing -Z, left = -X, up = +Y. In that frame
+// +X rotation swings a limb forward and tips the torso back. toRig() converts to VRM 1.0 (facing +Z).
+import * as THREE from 'three';
+
+/** World speed (m/s) at which each gait's feet stay planted. */
+export const GAIT_SPEED = { walk: 1.25, run: 4.2, sprint: 6.2 };
+
+const DEG = Math.PI / 180;
+const TAU = Math.PI * 2;
+const X = new THREE.Vector3(1, 0, 0);
+const Y = new THREE.Vector3(0, 1, 0);
+const Z = new THREE.Vector3(0, 0, 1);
+const rot = (axis, a) => new THREE.Quaternion().setFromAxisAngle(axis, a);
+const mul = (...qs) => qs.reduce((acc, q) => acc.multiply(q), new THREE.Quaternion());
+const smooth = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+// ---------------------------------------------------------------- curves
+
+/** Monotone cubic through [[t, v], ...]; never overshoots, holds the end values. */
+function pchip(keys) {
+  const n = keys.length;
+  const h = [];
+  const d = [];
+  for (let i = 0; i < n - 1; i++) {
+    h.push(keys[i + 1][0] - keys[i][0]);
+    d.push((keys[i + 1][1] - keys[i][1]) / h[i]);
+  }
+  const m = new Array(n).fill(0);
+  for (let i = 1; i < n - 1; i++) {
+    if (d[i - 1] * d[i] > 0) {
+      const w1 = 2 * h[i] + h[i - 1];
+      const w2 = h[i] + 2 * h[i - 1];
+      m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]);
+    }
+  }
+  return (t) => {
+    if (t <= keys[0][0]) return keys[0][1];
+    if (t >= keys[n - 1][0]) return keys[n - 1][1];
+    let i = 0;
+    while (t > keys[i + 1][0]) i++;
+    return hermite(keys[i][1], keys[i + 1][1], m[i], m[i + 1], h[i], (t - keys[i][0]) / h[i]);
+  };
+}
+
+/** C2 cubic spline with prescribed end slopes, so the swing leg leaves and meets the ground smoothly. */
+function clampedSpline(keys, slope0, slope1) {
+  const n = keys.length;
+  const h = [];
+  for (let i = 0; i < n - 1; i++) h.push(keys[i + 1][0] - keys[i][0]);
+  const m = new Array(n).fill(0);
+  m[0] = slope0;
+  m[n - 1] = slope1;
+  const cp = new Array(n).fill(0);
+  const dp = new Array(n).fill(0);
+  dp[0] = slope0;
+  for (let i = 1; i < n - 1; i++) {
+    const a = h[i];
+    const b = 2 * (h[i - 1] + h[i]);
+    const c = h[i - 1];
+    const r =
+      3 *
+      ((h[i] * (keys[i][1] - keys[i - 1][1])) / h[i - 1] + (h[i - 1] * (keys[i + 1][1] - keys[i][1])) / h[i]);
+    const w = b - a * cp[i - 1];
+    cp[i] = c / w;
+    dp[i] = (r - a * dp[i - 1]) / w;
+  }
+  for (let i = n - 2; i > 0; i--) m[i] = dp[i] - cp[i] * m[i + 1];
+  return (t) => {
+    let i = 0;
+    while (i < n - 2 && t > keys[i + 1][0]) i++;
+    return hermite(keys[i][1], keys[i + 1][1], m[i], m[i + 1], h[i], (t - keys[i][0]) / h[i]);
+  };
+}
+
+function hermite(p0, p1, m0, m1, h, s) {
+  const s2 = s * s;
+  const s3 = s2 * s;
+  return (
+    (2 * s3 - 3 * s2 + 1) * p0 + (s3 - 2 * s2 + s) * h * m0 + (3 * s2 - 2 * s3) * p1 + (s3 - s2) * h * m1
+  );
+}
+
+// ---------------------------------------------------------------- rig
+
+function readRig(vrm) {
+  const h = vrm.humanoid;
+  if (!h) return null;
+  const flip = vrm.meta?.metaVersion === '1' ? -1 : 1;
+  const node = (b) => h.getNormalizedBoneNode(b);
+  const off = (b) => {
+    const n = node(b);
+    return n ? new THREE.Vector3(n.position.x * flip, n.position.y, n.position.z * flip) : null;
+  };
+  const rest = h.normalizedRestPose?.hips?.position;
+  if (!rest || !node('leftFoot') || !node('leftUpperLeg') || !node('leftLowerLeg')) return null;
+
+  const legs = {};
+  for (const side of ['left', 'right']) {
+    const root = off(`${side}UpperLeg`);
+    const knee = off(`${side}LowerLeg`);
+    const ankle = off(`${side}Foot`);
+    const toe = off(`${side}Toes`) || new THREE.Vector3(0, -0.04, -0.08);
+    const restAnkle = new THREE.Vector3(0, rest[1], 0).add(root).add(knee).add(ankle);
+    legs[side] = { root, knee, ankle, toe, restAnkle, len: knee.length() + ankle.length() };
+  }
+  return { node, flip, hipsY: rest[1], legs, scale: vrm.scene.scale.x || 1 };
+}
+
+/** Solves one leg; `ankle` is the target in canonical space, `footQ` the world rotation of the foot. */
+function solveLeg(leg, hipsPos, hipsQ, ankle, footQ) {
+  const root = leg.root.clone().applyQuaternion(hipsQ).add(hipsPos);
+  const to = ankle.clone().sub(root);
+  const l1 = leg.knee.length();
+  const l2 = leg.ankle.length();
+  const dist = Math.min(to.length(), (l1 + l2) * 0.9995);
+  to.normalize();
+  const cosA = (l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist);
+  const a = Math.acos(Math.min(1, Math.max(-1, cosA)));
+  // Knee bends toward the character's front; `side` is the bend axis (character's right)
+  const front = new THREE.Vector3(0, 0, -1).applyQuaternion(hipsQ);
+  const side = to.clone().cross(front).normalize();
+  const thighDir = to.clone().applyAxisAngle(side, a);
+  const kneePos = root.clone().addScaledVector(thighDir, l1);
+  const shinDir = root.clone().addScaledVector(to, dist).sub(kneePos).normalize();
+
+  // World rotation of a bone whose rest direction is straight down
+  const basis = (dir) => {
+    const up = dir.clone().negate();
+    return new THREE.Quaternion().setFromRotationMatrix(
+      new THREE.Matrix4().makeBasis(side, up, side.clone().cross(up))
+    );
+  };
+  const thighQ = basis(thighDir);
+  const shinQ = basis(shinDir);
+  return {
+    upper: hipsQ.clone().invert().multiply(thighQ),
+    lower: thighQ.clone().invert().multiply(shinQ),
+    foot: shinQ.clone().invert().multiply(footQ),
+  };
+}
+
+const FINGER_CURL = [
+  ['Index', 0.24, 0.22],
+  ['Middle', 0.32, 0.3],
+  ['Ring', 0.4, 0.36],
+  ['Little', 0.48, 0.42],
+];
+
+function addFingers(pose, k = 1) {
+  for (const [side, s] of [['left', 1], ['right', -1]]) {
+    for (const [name, a, b] of FINGER_CURL) {
+      pose[`${side}${name}Proximal`] = rot(Z, s * a * k);
+      pose[`${side}${name}Intermediate`] = rot(Z, s * b * k);
+    }
+    pose[`${side}ThumbProximal`] = rot(Z, s * 0.18);
+  }
+}
+
+/** lower: 0 = T-pose, PI/2 = hanging; swing: + forward; flex: elbow; twist: + turns the forearm outward. */
+function setArm(pose, side, { swing, lower, flex, twist = 0, wrist = 0.08, shrug = 0.04 }) {
+  const s = side === 'left' ? 1 : -1;
+  pose[`${side}Shoulder`] = mul(rot(Y, -s * swing * 0.08), rot(Z, s * shrug));
+  pose[`${side}UpperArm`] = mul(rot(X, swing), rot(Z, s * lower), rot(X, twist));
+  pose[`${side}LowerArm`] = rot(Y, -s * flex);
+  pose[`${side}Hand`] = rot(Z, -s * wrist);
+}
+
+function setTorso(pose, { lean, yaw = 0, roll = 0, look = 0 }) {
+  // lean/yaw/roll are what the chest should add on top of the hips; the head cancels them to keep looking ahead
+  pose.spine = mul(rot(Y, yaw * 0.4), rot(Z, roll * 0.5), rot(X, -lean * 0.45));
+  pose.chest = mul(rot(Y, yaw * 0.35), rot(Z, roll * 0.3), rot(X, -lean * 0.35));
+  pose.upperChest = mul(rot(Y, yaw * 0.25), rot(Z, roll * 0.2), rot(X, -lean * 0.2));
+  pose.neck = rot(X, look * 0.45);
+  pose.head = rot(X, look * 0.55);
+}
+
+function buildClip(rig, name, duration, frames, poseAt) {
+  const times = [];
+  const values = {};
+  const hips = [];
+  for (let i = 0; i <= frames; i++) {
+    times.push((i / frames) * duration);
+    const { hipsPos, pose } = poseAt(i / frames);
+    hips.push(hipsPos.x * rig.flip, hipsPos.y, hipsPos.z * rig.flip);
+    for (const [bone, q] of Object.entries(pose)) {
+      const list = (values[bone] ||= []);
+      const v = [q.x * rig.flip, q.y, q.z * rig.flip, q.w];
+      // Keep neighbouring keys in the same hemisphere so interpolation takes the short way
+      const k = list.length - 4;
+      const flipSign = k >= 0 && v[0] * list[k] + v[1] * list[k + 1] + v[2] * list[k + 2] + v[3] * list[k + 3] < 0;
+      list.push(...(flipSign ? v.map((c) => -c) : v));
+    }
+  }
+  const tracks = [];
+  const hipsNode = rig.node('hips');
+  tracks.push(new THREE.VectorKeyframeTrack(`${hipsNode.name}.position`, times, hips));
+  for (const [bone, list] of Object.entries(values)) {
+    const n = rig.node(bone);
+    if (n) tracks.push(new THREE.QuaternionKeyframeTrack(`${n.name}.quaternion`, times, list));
+  }
+  return new THREE.AnimationClip(name, duration, tracks);
+}
+
+// ---------------------------------------------------------------- gaits
+
+// Lengths are fractions of leg length, angles in degrees, phases in fractions of a full (two-step) cycle.
+const GAITS = {
+  walk: {
+    period: 0.84,
+    duty: 0.58,
+    front: 0.45, // share of the stance travel that lies ahead of the hips
+    drop: 0.05,
+    bounce: -0.014, // negative: highest at mid-stance (walking)
+    footX: 0.4,
+    pitch: { land: -12, flatFrom: 0.16, flatTo: 0.55, off: 44, swing: [[0.28, 42], [0.62, 8], [0.88, -12]] },
+    swing: [[0.32, -0.17, 0.1], [0.62, 0.14, 0.055], [0.86, 0.335, 0.035]],
+    hips: { lean: 1, yaw: 7, roll: 4, sway: 0.022 },
+    chest: { lean: 1, yaw: 11, roll: 5 },
+    arm: { bias: 0, amp: 17, lower: 65, flex: 14, flexAmp: 9, twist: 4, open: 16, out: 16 },
+    look: 2,
+  },
+  run: {
+    period: 0.56,
+    duty: 0.245,
+    front: 0.44,
+    drop: 0.1,
+    bounce: 0.035,
+    footX: 0.45,
+    pitch: { land: 0, flatFrom: 0.05, flatTo: 0.42, off: 58, swing: [[0.28, 88], [0.6, 42], [0.88, 4]] },
+    swing: [[0.3, -0.42, 0.38], [0.6, 0.06, 0.3], [0.86, 0.32, 0.1]],
+    hips: { lean: 7, yaw: 9, roll: 4, sway: 0.008 },
+    chest: { lean: 9, yaw: 19, roll: 5 },
+    arm: { bias: -10, amp: 32, lower: 60, flex: 74, flexAmp: 12, twist: -2, open: 11, out: 22 },
+    look: 13,
+  },
+  sprint: {
+    period: 0.49,
+    duty: 0.195,
+    front: 0.45,
+    drop: 0.135,
+    bounce: 0.036,
+    footX: 0.35,
+    pitch: { land: 6, flatFrom: 0.08, flatTo: 0.35, off: 64, swing: [[0.28, 98], [0.58, 52], [0.88, 8]] },
+    swing: [[0.3, -0.48, 0.44], [0.58, 0.1, 0.4], [0.86, 0.36, 0.14]],
+    hips: { lean: 14, yaw: 11, roll: 4, sway: 0.006 },
+    chest: { lean: 17, yaw: 24, roll: 5 },
+    arm: { bias: -10, amp: 44, lower: 62, flex: 86, flexAmp: 14, twist: 0, open: 13, out: 24 },
+    look: 25,
+  },
+};
+
+function createGaitClip(rig, name) {
+  const g = GAITS[name];
+  const L = rig.legs.left.len;
+  const { period: P, duty: D } = g;
+  const speed = GAIT_SPEED[name] / rig.scale; // rig units per second
+  const travel = speed * P * D;
+  const p = g.pitch;
+  const toPhase = (s) => D + s * (1 - D);
+  const pitch = pchip([
+    [0, p.land],
+    [D * p.flatFrom, 0],
+    [D * p.flatTo, 0],
+    [D, p.off],
+    ...p.swing.map(([s, a]) => [toPhase(s), a]),
+    [1, p.land],
+  ]);
+
+  const makeFoot = (leg) => {
+    const heel = new THREE.Vector3(0, -leg.restAnkle.y, 0.03);
+    // Planted foot: rolls over the heel while the toes are up, over the toes while the heel is up
+    const stance = (u) => {
+      const a = pitch(u) * DEG;
+      const flat = new THREE.Vector3(0, leg.restAnkle.y, -(travel * g.front - speed * P * u));
+      const pivot = a >= 0 ? leg.toe : heel;
+      return flat.add(pivot).add(pivot.clone().negate().applyQuaternion(rot(X, -a)));
+    };
+    const e = 1e-4;
+    const s0 = stance(D);
+    const v0 = s0.clone().sub(stance(D - e)).divideScalar(e);
+    const s1 = stance(0);
+    const v1 = stance(e).sub(s1).divideScalar(e);
+    const y0 = leg.restAnkle.y;
+    const swingF = clampedSpline(
+      [[D, -s0.z], ...g.swing.map(([s, f]) => [toPhase(s), f * L]), [1, -s1.z]],
+      -v0.z,
+      -v1.z
+    );
+    const swingY = clampedSpline(
+      [[D, s0.y], ...g.swing.map(([s, , y]) => [toPhase(s), y0 + y * L]), [1, s1.y]],
+      v0.y,
+      Math.min(0, v1.y) - 0.15 * L
+    );
+    return (u) => {
+      const pos = u <= D ? stance(u) : new THREE.Vector3(0, swingY(u), -swingF(u));
+      pos.x = leg.restAnkle.x * g.footX;
+      return pos;
+    };
+  };
+  const feet = { left: makeFoot(rig.legs.left), right: makeFoot(rig.legs.right) };
+
+  let worst = { reach: 0, phase: 0 }; // above 1 the leg cannot reach its foothold and would slip
+  const clip = buildClip(rig, `game_${name}`, P, 36, (phase) => {
+    const pose = {};
+    const cycle = Math.cos(TAU * phase); // +1: left foot lands, right arm is forward
+    const mid = Math.cos(TAU * (phase - D / 2)); // +1: weight on the left leg
+    const hipsPos = new THREE.Vector3(
+      -g.hips.sway * L * mid,
+      rig.hipsY - g.drop * L - g.bounce * L * Math.cos(2 * TAU * (phase - D / 2)),
+      0
+    );
+    const hipsQ = mul(
+      rot(Y, -g.hips.yaw * DEG * cycle),
+      rot(Z, -g.hips.roll * DEG * mid),
+      rot(X, -g.hips.lean * DEG)
+    );
+    pose.hips = hipsQ;
+    setTorso(pose, {
+      lean: g.chest.lean * DEG,
+      yaw: g.chest.yaw * DEG * cycle,
+      roll: g.chest.roll * DEG * mid,
+      look: g.look * DEG,
+    });
+    // Head keeps facing forward while the shoulders twist
+    pose.neck.premultiply(rot(Y, -(g.chest.yaw - g.hips.yaw) * 0.5 * DEG * cycle));
+    pose.head.premultiply(rot(Y, -(g.chest.yaw - g.hips.yaw) * 0.5 * DEG * cycle));
+
+    for (const [side, offset, dir] of [['left', 0, -1], ['right', 0.5, 1]]) {
+      const u = (phase + offset) % 1;
+      const leg = rig.legs[side];
+      const ankle = feet[side](u);
+      const a = pitch(u) * DEG;
+      const footQ = mul(rot(Y, dir * -3 * DEG), rot(X, -a));
+      const reach = leg.root.clone().applyQuaternion(hipsQ).add(hipsPos).distanceTo(ankle) / leg.len;
+      if (reach > worst.reach) worst = { reach, phase: u };
+      const ik = solveLeg(leg, hipsPos, hipsQ, ankle, footQ);
+      pose[`${side}UpperLeg`] = ik.upper;
+      pose[`${side}LowerLeg`] = ik.lower;
+      pose[`${side}Foot`] = ik.foot;
+      const planted = u <= D ? 1 : 1 - smooth(D, D + 0.12, u);
+      pose[`${side}Toes`] = rot(X, Math.min(Math.max(a, 0), 40 * DEG) * 0.7 * planted);
+
+      // Arms trail the opposite leg slightly for follow-through
+      const armFwd = dir * Math.cos(TAU * (phase - 0.03));
+      const elbow = dir * Math.cos(TAU * (phase - 0.08));
+      // On the way back the elbow opens sideways so the hand passes outside the coat tails
+      const back = ((1 - armFwd) / 2) ** 2;
+      setArm(pose, side, {
+        swing: (g.arm.bias + g.arm.amp * armFwd) * DEG,
+        lower: (g.arm.lower - g.arm.open * back) * DEG,
+        flex: (g.arm.flex + g.arm.flexAmp * elbow) * DEG,
+        twist: (g.arm.twist * (0.6 + 0.4 * armFwd) + g.arm.out * back) * DEG,
+      });
+    }
+    addFingers(pose, name === 'walk' ? 1 : 1.25);
+    return { hipsPos, pose };
+  });
+  clip.userData = worst;
+  return clip;
+}
+
+// ---------------------------------------------------------------- jump & landing
+
+const JUMP_KEYS = {
+  //            t:   take-off, rise,  apex, falling, held fall
+  t: [0, 0.14, 0.36, 0.62, 0.95],
+  lean: [16, 8, 4, 6, 8],
+  look: [2, 0, 4, 12, 14],
+  hipL: [66, 74, 56, 34, 28],
+  kneeL: [84, 98, 84, 58, 48],
+  hipR: [-26, -16, 12, 16, 12],
+  kneeR: [14, 34, 62, 44, 34],
+  foot: [36, 42, 36, 26, 22],
+  swingL: [-34, -22, -18, -14, -12],
+  swingR: [40, 16, -8, -12, -10],
+  lower: [60, 48, 36, 24, 18],
+  flex: [48, 34, 22, 18, 22],
+};
+
+function createJumpClip(rig) {
+  const k = JUMP_KEYS;
+  const curve = {};
+  for (const key of Object.keys(k)) if (key !== 't') curve[key] = pchip(k.t.map((t, i) => [t, k[key][i]]));
+  const duration = k.t[k.t.length - 1];
+  return buildClip(rig, 'game_jump', duration, 38, (f) => {
+    const at = (key) => curve[key](f * duration) * DEG;
+    const pose = { hips: rot(X, -at('lean') * 0.5) };
+    setTorso(pose, { lean: at('lean'), look: at('look') });
+    pose.leftUpperLeg = mul(rot(Z, -2 * DEG), rot(X, at('hipL')));
+    pose.rightUpperLeg = mul(rot(Z, 2 * DEG), rot(X, at('hipR')));
+    pose.leftLowerLeg = rot(X, -at('kneeL'));
+    pose.rightLowerLeg = rot(X, -at('kneeR'));
+    pose.leftFoot = rot(X, -at('foot'));
+    pose.rightFoot = rot(X, -at('foot') * 1.15);
+    setArm(pose, 'left', { swing: at('swingL'), lower: at('lower'), flex: at('flex'), twist: 0.1, wrist: 0.2 });
+    setArm(pose, 'right', { swing: at('swingR'), lower: at('lower'), flex: at('flex'), twist: 0.1, wrist: 0.2 });
+    addFingers(pose, 0.6);
+    return { hipsPos: new THREE.Vector3(0, rig.hipsY, 0), pose };
+  });
+}
+
+function createLandClip(rig) {
+  const duration = 0.42;
+  const L = rig.legs.left.len;
+  const drop = pchip([[0, 0.05], [0.1, 0.17], [0.42, 0.004]]);
+  const lean = pchip([[0, 6], [0.12, 20], [0.42, 1]]);
+  const arm = pchip([[0, 0], [0.16, 0.7], [0.42, 1]]);
+  return buildClip(rig, 'game_land', duration, 20, (f) => {
+    const t = f * duration;
+    const pose = {};
+    const hipsPos = new THREE.Vector3(0, rig.hipsY - drop(t) * L, drop(t) * L * 0.25);
+    pose.hips = rot(X, -lean(t) * 0.5 * DEG);
+    setTorso(pose, { lean: lean(t) * DEG, look: lean(t) * 0.9 * DEG });
+    for (const [side, dir] of [['left', -1], ['right', 1]]) {
+      const leg = rig.legs[side];
+      const ankle = leg.restAnkle.clone();
+      ankle.x += dir * 0.02 * L;
+      ankle.z += dir * 0.05 * L;
+      const ik = solveLeg(leg, hipsPos, pose.hips, ankle, rot(Y, dir * -6 * DEG));
+      pose[`${side}UpperLeg`] = ik.upper;
+      pose[`${side}LowerLeg`] = ik.lower;
+      pose[`${side}Foot`] = ik.foot;
+      const w = arm(t);
+      setArm(pose, side, {
+        swing: (-14 + 14 * w) * DEG,
+        lower: (30 + 38 * w) * DEG,
+        flex: (40 - 34 * w) * DEG,
+      });
+    }
+    addFingers(pose);
+    return { hipsPos, pose };
+  });
+}
+
+/** Creates walk / run / sprint (looping) and jump / land (one-shot) actions, or null for an incomplete rig. */
+export function createLocomotionActions(mixer, vrm) {
+  const rig = readRig(vrm);
+  if (!rig) return null;
+  const actions = {};
+  for (const name of Object.keys(GAITS)) {
+    actions[name] = mixer.clipAction(createGaitClip(rig, name)).setLoop(THREE.LoopRepeat, Infinity);
+  }
+  for (const [name, clip] of [['jump', createJumpClip(rig)], ['land', createLandClip(rig)]]) {
+    actions[name] = mixer.clipAction(clip).setLoop(THREE.LoopOnce, 1);
+    actions[name].clampWhenFinished = true;
+  }
+  return actions;
+}

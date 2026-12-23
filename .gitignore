@@ -1,0 +1,5 @@
+node_modules/
+dist/
+__pycache__/
+# 重新算光影时的中间文件，有几百兆
+blender/_render/

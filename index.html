@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>三维展厅</title>
+  <meta name="description" content="一座能走进去的圆形展馆，打开网页就能看。" />
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <div id="loader" class="loader">
+    <div class="loader-inner">
+      <div id="loader-ring" class="loader-ring"></div>
+      <div id="loader-text" class="loader-text" role="status">正在打开展厅…</div>
+      <button id="btn-retry" class="primary-btn hidden" type="button">重试</button>
+    </div>
+  </div>
+
+  <header class="hud-top">
+    <div class="brand glass">
+      <span class="brand-dot"></span>
+      <div>
+        <h1 class="brand-name">三维展厅</h1>
+        <div id="fps" class="brand-sub">&nbsp;</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="btn-mode" class="icon-btn icon-btn-accent glass" type="button">走进展馆</button>
+      <button id="btn-third" class="icon-btn glass" type="button">第三人称</button>
+      <button id="btn-theme" class="icon-btn glass" type="button" title="切换夜晚和白天">夜灯</button>
+      <button id="btn-reset" class="icon-btn glass" type="button" title="回到开始的位置">重置</button>
+      <button id="btn-profile-toggle" class="icon-btn glass" type="button" title="展开或收起展品目录">目录</button>
+    </div>
+  </header>
+
+  <div id="hotspot-tooltip" class="hotspot-tooltip hidden">
+    <span class="tooltip-dot"></span>
+    <span id="tooltip-title"></span>
+    <span class="tooltip-hint">点击查看</span>
+  </div>
+
+  <aside id="inspect-card" class="inspect-card glass hidden">
+    <div class="inspect-head">
+      <span id="inspect-badge" class="inspect-badge"></span>
+      <button id="btn-inspect-close" class="close-btn" type="button" aria-label="关闭">✕</button>
+    </div>
+    <h2 id="inspect-title"></h2>
+    <p id="inspect-desc"></p>
+    <div id="inspect-tags" class="tags"></div>
+    <div class="inspect-actions">
+      <a id="inspect-link" class="primary-btn hidden" href="#" target="_blank" rel="noopener noreferrer">打开项目</a>
+      <button id="btn-demo-video" class="ghost-btn hidden" type="button">播放视频</button>
+      <button id="btn-inspect-back" class="ghost-btn" type="button">返回全景</button>
+    </div>
+  </aside>
+
+  <section id="profile-card" class="profile-card glass">
+    <div class="profile-head">
+      <h2 class="profile-name">展品目录</h2>
+      <button id="btn-profile-min" class="close-btn" type="button" aria-label="收起">–</button>
+    </div>
+    <p class="profile-bio">四处展台放作品，窗前四块展板讲这座展厅是怎么做的。点名字，镜头会移过去；也可以走进去自己找。</p>
+    <div id="exhibit-list" class="exhibit-list"></div>
+  </section>
+
+  <div id="walk-joystick" class="walk-joystick hidden" aria-hidden="true">
+    <div id="walk-joystick-knob" class="walk-joystick-knob"></div>
+  </div>
+  <button id="btn-sprint" class="touch-btn sprint-btn hidden" type="button" aria-pressed="false">冲刺</button>
+  <button id="btn-jump" class="touch-btn jump-btn hidden" type="button">跳</button>
+
+  <div id="orbit-hint" class="orbit-hint glass"></div>
+
+  <noscript>展厅要用到网页脚本，请在浏览器里打开。</noscript>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
