@@ -16,7 +16,10 @@ const DRACO = typeof WebAssembly === 'object' ? ['/draco/draco_wasm_wrapper.js',
 const DAY = LIGHT_PARTS.map((part) => lightMapUrl('day', part));
 
 const ready = new Map(); // 网址 → 临时地址
-export const localUrl = (url) => ready.get(url) ?? url;
+// 程序里的网址都从“/”写起，去要的时候才换成网页所在的位置，所以放在子目录里也行（见 vite.config.js 的 base）
+const BASE = import.meta.env?.BASE_URL ?? '/';
+const at = (url) => (url.startsWith('/') ? BASE + url.slice(1) : url);
+export const localUrl = (url) => ready.get(url) ?? at(url);
 
 export class DownloadError extends Error {
   constructor(message, refresh = false) {
@@ -60,7 +63,7 @@ async function download(url, onBytes, onBreak, priority) {
     try {
       alive();
       // 断过的从断的地方接着下；服务器不支持就会给整个文件，那就从头来
-      const res = await fetch(address, { signal: abort.signal, priority, headers: got ? { Range: `bytes=${got}-` } : {} });
+      const res = await fetch(at(address), { signal: abort.signal, priority, headers: got ? { Range: `bytes=${got}-` } : {} });
       if (!res.ok) {
         missing = packed; // 刚更新完的几秒里可能找不到新文件
         throw new Error(`服务器返回 ${res.status}`);

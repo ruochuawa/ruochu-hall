@@ -2,7 +2,7 @@
 // 光影提前算好存成贴图，这里只负责读贴图、加地面倒影、天空、水面和会动的展品，所以不需要实时阴影。
 import * as THREE from 'three';
 import { loadTexture } from './textures.js';
-import { LIGHT_PARTS, lightMapUrl } from './hall-files.js';
+import { LIGHT_PARTS, lightMapUrl, localUrl } from './hall-files.js';
 import {
   createSign,
   createChipLabel,
@@ -454,7 +454,7 @@ export function createHall({ renderer, scene, exhibits, groups, lowPower = false
   async function loadPictures() {
     for (const [src, draw, texture] of pictures.splice(0)) {
       const image = new Image();
-      image.src = src;
+      image.src = localUrl(src);
       try {
         await image.decode();
         draw(image);

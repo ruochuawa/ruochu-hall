@@ -30,6 +30,7 @@ export default defineConfig(({ command }) => {
     }
   }
   return {
+    base: './', // 网址按网页所在的位置算，放在网站根目录或子目录都行
     define: { __HALL_FILES__: JSON.stringify(hallFiles) },
     plugins: [packModels()],
     build: {

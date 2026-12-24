@@ -101,7 +101,7 @@ const videoKey = EXHIBITS.player?.video ? 'player' : null; // 只有播放器展
 const videoBtn = $('btn-demo-video');
 const VIDEO_LABELS = { idle: '播放视频', loading: '载入中…', playing: '暂停视频', paused: '继续播放', error: '重试视频' };
 const video = videoKey && createDemoVideo({
-  src: EXHIBITS[videoKey].video,
+  src: localUrl(EXHIBITS[videoKey].video),
   onChange(state, texture) {
     hall.setDemo(state, texture);
     videoBtn.textContent = VIDEO_LABELS[state];
