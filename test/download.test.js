@@ -14,6 +14,7 @@ const stamp = (b) => ({ size: b.length, v: createHash('sha256').update(b).digest
 let server;
 let handle; // 这一项测试里服务器怎么回应
 let asked; // 收到过哪些请求：[网址, 从第几个字节开始]
+let stallNow; // 让“8 秒没有新数据”马上发生
 let count = 0;
 const real = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, warn: console.warn };
 
@@ -26,7 +27,11 @@ before(async () => {
   await new Promise((done) => { server.listen(0, '127.0.0.1', done); });
   // 网页里的 fetch 认得“/models/…”这种网址，命令行里要补全
   globalThis.fetch = (url, options) => real.fetch(`http://127.0.0.1:${server.address().port}${url}`, options);
-  globalThis.setTimeout = (fn, ms, ...rest) => real.setTimeout(fn, ms >= 100 ? ms / 16 : ms, ...rest); // 8 秒缩成半秒
+  // 重连前的等待缩短。8 秒的卡住计时不能缩：测试机一慢，正常的下载也会被当成卡住。要测卡住就直接触发它
+  globalThis.setTimeout = (fn, ms, ...rest) => {
+    if (ms === 8000) stallNow = fn;
+    return real.setTimeout(fn, ms >= 100 && ms < 8000 ? ms / 16 : ms, ...rest);
+  };
   console.warn = () => {}; // 断线提示是故意弄出来的
 });
 after(() => {
@@ -35,7 +40,7 @@ after(() => {
   server.closeAllConnections();
   server.close();
 });
-beforeEach(() => { asked = []; });
+beforeEach(() => { asked = []; stallNow = null; });
 
 // 每次都重新载入一份，免得上一项下好的留到下一项
 async function load({ files = { [FILE]: stamp(bytes) }, screen = { width: 1920, height: 1080 } } = {}) {
@@ -50,10 +55,22 @@ function send(res, body, from = 0) {
   else res.writeHead(200, { 'content-length': body.length });
   res.end(body.subarray(from));
 }
-// 只给一半：cut 是断线，否则一直不出声
-function sendHalf(res, body, cut) {
+// 只给一半，然后不出声
+let half;
+function sendHalf(res, body) {
+  half = res;
   res.writeHead(200, { 'content-length': body.length });
-  res.write(body.subarray(0, body.length / 2), () => { if (cut) real.setTimeout(() => res.destroy(), 60); });
+  res.write(body.subarray(0, body.length / 2));
+}
+const cut = () => half.destroy();
+// 当进度回调用：真收到一半了才出事，不靠猜时间
+function atHalf(happen) {
+  let done = false;
+  return (got) => {
+    if (done || got < bytes.length / 2) return;
+    done = true;
+    real.setTimeout(happen, 0);
+  };
 }
 
 test('网络正常时一次下完，进度走到头', async () => {
@@ -67,26 +84,27 @@ test('网络正常时一次下完，进度走到头', async () => {
 });
 
 test('下到一半断线，从断的地方接着下', async () => {
-  handle = ({ res, from, turn }) => (turn === 1 ? sendHalf(res, bytes, true) : send(res, bytes, from));
+  handle = ({ res, from, turn }) => (turn === 1 ? sendHalf(res, bytes) : send(res, bytes, from));
   const mod = await load();
-  await mod.downloadModel(FILE);
+  await mod.downloadModel(FILE, atHalf(cut));
   assert.ok((await content(mod)).equals(bytes));
   assert.deepEqual(asked.map(([, from]) => from), [0, bytes.length / 2]);
 });
 
 test('8 秒没有新数据就重连，也是接着下', async () => {
-  handle = ({ res, from, turn }) => (turn === 1 ? sendHalf(res, bytes, false) : send(res, bytes, from));
+  handle = ({ res, from, turn }) => (turn === 1 ? sendHalf(res, bytes) : send(res, bytes, from));
   const mod = await load();
-  await mod.downloadModel(FILE);
+  await mod.downloadModel(FILE, atHalf(() => stallNow()));
   assert.ok((await content(mod)).equals(bytes));
   assert.deepEqual(asked.map(([, from]) => from), [0, bytes.length / 2]);
 });
 
 test('服务器不支持接着下，就从头来，不会把两段拼错', async () => {
-  handle = ({ res, turn }) => (turn === 1 ? sendHalf(res, bytes, true) : send(res, bytes));
+  handle = ({ res, turn }) => (turn === 1 ? sendHalf(res, bytes) : send(res, bytes));
   const mod = await load();
   let last;
-  await mod.downloadModel(FILE, (got) => { last = got; });
+  const watch = atHalf(cut);
+  await mod.downloadModel(FILE, (got) => { last = got; watch(got); });
   assert.ok((await content(mod)).equals(bytes));
   assert.equal(last, bytes.length);
   assert.equal(asked.length, 2, '第二次给的是整个文件，应该直接用上');
