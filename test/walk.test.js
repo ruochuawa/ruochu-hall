@@ -90,13 +90,23 @@ test('四个展龛都走得进去', () => {
   for (const k of [-2, -1, 1, 2]) assert.ok(inside.some(([x, z]) => Math.abs(Math.atan2(x, -z) - k * BAY) < 0.1), `第 ${k} 格的展龛进不去`);
 });
 
-test('跳一下大约一米高，会落回地面', () => {
-  const player = newPlayer();
-  player.press('Space');
-  let top = 0;
-  for (let i = 0; i < 90; i++) top = Math.max(top, player.move(FRAME).pos.y);
-  assert.ok(top > 0.8 && top < 1.3, `跳了 ${top.toFixed(2)} 米`);
-  assert.equal(player.pos.y, 0);
+test('跳一下大约八十厘米高、半秒多落地，在空中再按空格没有用', () => {
+  const jump = (again) => {
+    const player = newPlayer();
+    player.press('Space');
+    let top = 0;
+    let frames = 0;
+    do {
+      top = Math.max(top, player.move(FRAME).pos.y);
+      frames += 1;
+      if (again && (frames < 5 || player.pos.y > 0.2)) player.press('Space');
+    } while (player.pos.y > 0 && frames < 200);
+    return { top, seconds: frames * FRAME };
+  };
+  const { top, seconds } = jump(false);
+  assert.ok(top > 0.7 && top < 0.9, `跳了 ${top.toFixed(2)} 米`);
+  assert.ok(seconds > 0.5 && seconds < 0.6, `在空中 ${seconds.toFixed(2)} 秒`); // 跳的动作是照 0.56 秒配的
+  assert.deepEqual(jump(true), { top, seconds });
 });
 
 test('按 C 从跑变成走，按住 Shift 是冲刺', () => {
@@ -142,6 +152,8 @@ test('冲刺时松手急停一次，别的松手不急停', () => {
   }
   assert.equal(countBrakes([go, [[], ['KeyA'], 0.03], [['KeyD'], [], 0.5]]), 0, '换方向时空了一下');
   assert.equal(countBrakes([go, [['Space'], [], 0.1], [[], ['KeyA', 'ShiftLeft'], 1]]), 0, '在空中松手');
+  for (const seconds of [0.46, 0.48, 0.5]) assert.equal(countBrakes([go, [['Space'], [], seconds], [[], ['KeyA', 'ShiftLeft'], 1]]), 0, `快落地时松手（${seconds} 秒）`);
+  assert.equal(countBrakes([go, [['Space'], [], 0.7], [[], ['KeyA', 'ShiftLeft'], 1]]), 1, '落地以后又跑起来再松手');
 });
 
 test('重置会回到开始的位置', () => {

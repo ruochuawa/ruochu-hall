@@ -5,12 +5,13 @@ import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import { CHARACTER } from './character.js';
 import { downloadModel, localUrl } from './hall-files.js';
 import { createIdleClip } from './idle.js';
-import { brakeFor, createLocomotionActions, GAIT_SPEED } from './locomotion.js';
+import { brakeFor, createLocomotionActions, GAIT_SPEED, leapFor } from './locomotion.js';
 import { createSkirtLegs } from './skirt-legs.js';
 import { applyToon } from './toon.js';
 import { createWind } from './wind.js';
 
 const SETTLE_STEPS = 45;
+const HIP_SHARE = 0.8; // 跳起和落地时，弹簧的参照点跟着胯走多少（见 createSpringFrames）
 
 export function createAvatar({ scene, camera, warmUp, onChange }) {
   const root = new THREE.Group();
@@ -56,6 +57,7 @@ export function createAvatar({ scene, camera, warmUp, onChange }) {
     // 裙子要在模型还是初始姿势时量腿的粗细
     const skirt = createSkirtLegs(vrm, CHARACTER.skirt, { back: true });
     const wind = createWind(vrm, CHARACTER.wind);
+    const moveSprings = createSpringFrames(vrm);
     const model = vrm.scene;
     const size = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
     model.scale.setScalar(CHARACTER.height / size.y);
@@ -86,26 +88,39 @@ export function createAvatar({ scene, camera, warmUp, onChange }) {
       current = name;
     }
     play('idle', 0.01);
-    return { vrm, group, mixer, actions, play, skirt, wind, updateEyes };
+    // 这一步走到哪了，0 到 1；没在走就是 null
+    const phase = () => (GAIT_SPEED[current] ? actions[current].time / actions[current].getClip().duration : null);
+    return { vrm, group, mixer, actions, play, phase, skirt, wind, moveSprings, updateEyes };
   }
 
   // 弹簧骨记着自己上一帧在哪。角色刚换上、瞬间挪了位置或转了身时，那是老地方，头发和裙子会整个被拽翻：
   // 按现在的姿势复位，再先飘一会儿，有几缕头发复位后会弹一下，等稳了再画出来
   const lastAt = new THREE.Vector3(Infinity, 0, 0);
   const resetSprings = () => { lastAt.x = Infinity; };
-  function settle(vrm) {
+  function settle({ vrm, moveSprings }) {
     vrm.humanoid.update();
     root.updateMatrixWorld(true);
+    moveSprings(0);
     vrm.springBoneManager.reset();
     for (let i = 0; i < SETTLE_STEPS; i++) vrm.springBoneManager.update(1 / 30);
   }
 
+  let jumpName = 'jump'; // 这一跳用哪个动作，离地时定
+  let landedAt = -1;
   let landUntil = 0;
   const brake = { name: '', until: 0 }; // 急停放到什么时候
   let wasAirborne = false;
   let lean = 0;
   let lastFacing = 0;
   let fresh = true; // 刚换上模型的第一帧
+
+  // 站着、走着是双腿跳；跑起来是跨步跳，蹬地的那条腿在后，另一条在前
+  function pickJump(elapsed, speed) {
+    if (speed < 2.5) return 'jump';
+    if (elapsed - landedAt < 0.15 && jumpName !== 'jump') return jumpName === 'leapLeft' ? 'leapRight' : 'leapLeft'; // 刚落地又跳：用落地那只脚蹬
+    const phase = body.phase();
+    return phase === null ? 'leapLeft' : leapFor(phase);
+  }
 
   function update(delta, elapsed, { pos, facing, velY, gait, speed, pushing, braked, moving, airborne }) {
     root.position.copy(pos);
@@ -117,21 +132,26 @@ export function createAvatar({ scene, camera, warmUp, onChange }) {
     const jumped = lastAt.distanceToSquared(pos) > 0.6 * 0.6; // 冲刺一帧最多走三四十厘米
     lastAt.copy(pos);
 
-    if (wasAirborne && !airborne && !moving) landUntil = elapsed + 0.34;
+    const landed = wasAirborne && !airborne;
+    if (landed) {
+      landedAt = elapsed;
+      if (!pushing) landUntil = elapsed + 0.4; // 最后一点跟站立叠着换
+    } else if (airborne && !wasAirborne) jumpName = pickJump(elapsed, speed);
+    if (pushing || airborne) landUntil = 0;
     wasAirborne = airborne;
     if (pushing || airborne) brake.until = 0;
     else if (braked) {
       brake.name = brakeFor(actions[gait].time / actions[gait].getClip().duration); // 哪条腿在前就用哪条腿撑住
       brake.until = elapsed + Math.max(0, actions[brake.name].getClip().duration - 0.12); // 动作末尾已经站稳了，提前接站立
     }
-    if (airborne) play('jump', 0.1);
+    if (airborne) play(jumpName, 0.09);
+    else if (elapsed < landUntil) play('land', 0.06);
     else if (elapsed < brake.until) play(brake.name, 0.1);
     else if (moving) {
-      landUntil = 0;
-      play(gait, 0.16);
+      play(gait, landed ? 0.1 : 0.16);
+      if (landed && jumpName === 'leapRight') actions[gait].time = actions[gait].getClip().duration / 2; // 右脚先落地，步子从右脚接
       actions[gait].timeScale = THREE.MathUtils.clamp(speed / GAIT_SPEED[gait], 0.55, 1.35); // 按真实速度放动作，脚才不打滑
-    } else if (elapsed < landUntil) play('land', 0.06);
-    else play('idle', 0.25);
+    } else play('idle', 0.25);
 
     const turned = Math.atan2(Math.sin(facing - lastFacing), Math.cos(facing - lastFacing));
     lastFacing = facing;
@@ -142,15 +162,45 @@ export function createAvatar({ scene, camera, warmUp, onChange }) {
     mixer.update(delta);
     const blink = (elapsed % 4.2) - 3.95;
     vrm.expressionManager?.setValue('blink', blink > 0 && blink < 0.18 ? Math.sin((blink / 0.18) * Math.PI) : 0);
+    // 弹簧每帧都重量骨头长度，量的是“这一帧的根”到“上一帧的末端”。胯动得快（落地下蹲）时会量短，头发和裙片下一帧就翻过去。
+    // 先把这一帧的姿势摆到骨头上，两头就都是新的
+    vrm.humanoid.update();
     root.updateMatrixWorld(true);
-    if (jumped) settle(vrm);
+    if (jumped) settle(body);
     body.wind(delta, elapsed, moving ? { walk: 0.32, run: 0.72, sprint: 1 }[gait] : 0, facing, velY);
+    body.moveSprings(airborne || elapsed - landedAt < 0.55 ? HIP_SHARE : 0);
     body.updateEyes(facing, pos, camera.position);
     vrm.update(delta);
     body.skirt.update(delta); // 弹簧算完以后再把裙子搭到腿上
   }
 
   return { root, load, update, resetSprings, get status() { return status; } };
+}
+
+// 弹簧的惯性是相对它的参照点（一般是模型的根）算的。落地猛地一蹲，胯往下走而根不动，头发和裙子就整个往上翻。
+// 所以跳起和落地那一会儿，让参照点跟着胯一起上下走一部分；平时不跟，走路跑步的飘动不受影响。
+// 返回的函数每帧调一次，share 是跟多少，0 是不跟
+function createSpringFrames(vrm) {
+  const frames = new Map();
+  for (const joint of vrm.springBoneManager.joints) {
+    if (!frames.has(joint.center)) frames.set(joint.center, new THREE.Object3D());
+    joint.center = frames.get(joint.center);
+  }
+  const hips = vrm.humanoid.getNormalizedBoneNode('hips');
+  const shift = new THREE.Matrix4();
+  let lift = 0;
+  let last = hips.position.y;
+  function move(share) {
+    lift += (hips.position.y - last) * share;
+    last = hips.position.y;
+    shift.makeTranslation(0, lift, 0);
+    for (const [center, frame] of frames) {
+      if (center) frame.matrixWorld.multiplyMatrices(center.matrixWorld, shift); // 先挪再转：身子歪的时候，攒下来的高度不会变成左右乱甩
+      else frame.matrixWorld.copy(shift);
+    }
+  }
+  move(0);
+  return move;
 }
 
 // 脚下一小片柔和的影子，比实时阴影省得多

@@ -7,8 +7,9 @@ const EYE = 1.56;
 const ACCEL = 24; // 米每二次方秒，从站着到跑满大约 0.17 秒
 const DECEL = 30;
 const BRAKE_DECEL = 20; // 冲刺急停滑得久一点，大约一米
-const GRAVITY = 16;
-const JUMP = 5.9;
+// 跳：离地到落地约 0.56 秒，升高约 0.84 米。locomotion.js 里几个跳的时间是照这个配的，改了要一起改
+const GRAVITY = 21.5;
+const JUMP = 6;
 const JOY_MAX = 34; // 摇杆能推多远，像素
 const { clamp } = THREE.MathUtils;
 
@@ -23,6 +24,7 @@ export function createPlayer({ camera, canvas }) {
   const joy = { x: 0, y: 0 };
   const keys = new Set();
   let velY = 0;
+  let airborne = false;
   let facing = 0; // 人朝哪边
   let yaw = 0; // 镜头朝哪边
   let pitch = 0;
@@ -44,7 +46,7 @@ export function createPlayer({ camera, canvas }) {
   window.addEventListener('blur', () => keys.clear());
 
   function jump() {
-    if (pos.y < 0.12) velY = JUMP;
+    if (pos.y < 0.12 && velY <= 0) velY = JUMP;
   }
 
   const stick = document.getElementById('walk-joystick');
@@ -114,7 +116,8 @@ export function createPlayer({ camera, canvas }) {
     } else stop.idle += delta;
     if (!stop.armed || stop.idle < (stickPointer === null ? 0.045 : 0.12)) return false; // 手指还按着摇杆就多等一会儿
     stop.armed = false;
-    return pos.y === 0;
+    if (airborne) stop.sliding = false;
+    return !airborne;
   }
 
   function move(delta) {
@@ -155,7 +158,10 @@ export function createPlayer({ camera, canvas }) {
       pos.y = Math.max(0, pos.y + velY * delta);
       if (pos.y === 0) velY = 0;
     }
-    return { pos, facing, velY, gait, speed, pushing: wants, braked, moving: wants || speed > 1.5, airborne: velY > 0.25 || pos.y > 0.14 };
+    const wasAirborne = airborne;
+    airborne = velY > 0.25 || pos.y > 0.14;
+    if (wasAirborne && !airborne && !wants) stop.armed = stop.sliding = false; // 落地会蹲一下接住，不再来一次急停
+    return { pos, facing, velY, gait, speed, pushing: wants, braked, moving: wants || speed > 1.5, airborne };
   }
 
   const target = new THREE.Vector3();
