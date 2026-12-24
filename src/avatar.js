@@ -122,7 +122,7 @@ export function createAvatar({ scene, camera, warmUp, onChange }) {
     if (pushing || airborne) brake.until = 0;
     else if (braked) {
       brake.name = brakeFor(actions[gait].time / actions[gait].getClip().duration); // 哪条腿在前就用哪条腿撑住
-      brake.until = elapsed + actions[brake.name].getClip().duration;
+      brake.until = elapsed + Math.max(0, actions[brake.name].getClip().duration - 0.12); // 动作末尾已经站稳了，提前接站立
     }
     if (airborne) play('jump', 0.1);
     else if (elapsed < brake.until) play(brake.name, 0.1);

@@ -314,30 +314,64 @@ button {
 
 .exhibit-list {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
   margin-top: 12px;
 }
 
+.exhibit-group,
 .exhibit-btn {
-  padding: 10px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 10px;
-  background: rgba(148, 163, 184, 0.1);
   color: var(--text);
   font-size: 13.5px;
   text-align: left;
+}
+
+/* 分类：点一下展开，右边的小箭头跟着翻过来 */
+.exhibit-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  background: none;
+  font-weight: 700;
+}
+.exhibit-group::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-right: 3px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  opacity: 0.6;
+  transform: translateY(-2px) rotate(45deg);
+}
+.exhibit-group:hover { background: rgba(148, 163, 184, 0.12); }
+.exhibit-group[aria-expanded="true"] { color: var(--accent); }
+.exhibit-group[aria-expanded="true"]::after { transform: translateY(1px) rotate(-135deg); }
+
+.exhibit-items {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.exhibit-items[hidden] { display: none; }
+
+.exhibit-btn {
+  padding: 9px 12px;
+  border-color: var(--line);
+  background: rgba(148, 163, 184, 0.1);
+}
+.exhibit-btn[aria-current] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 .exhibit-btn:hover {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
 
-/* 四处展台各占一行，写全名；窗前四块展板并排一行，只写名牌上的短名字 */
-.exhibit-btn:nth-child(-n + 4) { grid-column: 1 / -1; }
-.exhibit-btn:nth-child(n + 5) { padding-inline: 4px; text-align: center; }
-.exhibit-btn:nth-child(-n + 4) .exhibit-short,
-.exhibit-btn:nth-child(n + 5) .exhibit-full { display: none; }
+.exhibit-short { display: none; } /* 手机上才用短名字 */
 
 /* ---------- 说明卡片 ---------- */
 .inspect-card {
@@ -495,7 +529,7 @@ button {
   }
 }
 
-/* 手机：顶上只留按钮，展品目录缩成底部两列小按钮 */
+/* 手机：顶上只留按钮，展品目录缩到底部，一排分类，下面是展开那一类的展品 */
 @media (max-width: 600px) {
   .brand { display: none; }
   .top-actions { gap: 4px; justify-content: space-between; width: 100%; }
@@ -504,18 +538,24 @@ button {
 @media (max-width: 600px), (max-height: 500px) {
   .profile-card { padding: 10px; border-radius: 14px; }
   .profile-head,
-  .profile-bio { display: none; }
-  .exhibit-list { margin-top: 0; }
-  .exhibit-btn:nth-child(-n + 4) { grid-column: span 2; text-align: center; }
-  .exhibit-btn:nth-child(-n + 4) .exhibit-full { display: none; }
-  .exhibit-btn:nth-child(-n + 4) .exhibit-short { display: inline; }
+  .profile-bio,
+  .exhibit-full { display: none; }
+  .exhibit-short { display: inline; }
+  .exhibit-list { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 0; }
+  .exhibit-group { justify-content: center; padding: 10px 2px; }
+  .exhibit-group::after { display: none; }
+  .exhibit-group[aria-expanded="true"] { background: var(--accent-soft); }
+  .exhibit-items { grid-row: 2; grid-column: 1 / -1; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; }
+  .exhibit-btn { padding: 10px 4px; text-align: center; }
 }
 
-/* 手机横着拿：画面矮，目录排成底部一排，说明卡片太高就在里面滚动 */
+/* 手机横着拿：画面矮，目录排成底部一排，左边分类、右边展品；说明卡片太高就在里面滚动 */
 @media (max-height: 500px) {
   .profile-card { bottom: 10px; left: 14px; width: calc(100vw - 28px); }
-  .exhibit-list { grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 6px; }
-  .exhibit-btn:nth-child(n) { grid-column: auto; padding: 9px 1px; font-size: 11.5px; }
+  .exhibit-list { grid-template-columns: repeat(5, 46px) minmax(0, 1fr); gap: 4px; }
+  .exhibit-group { padding: 9px 1px; font-size: 12px; }
+  .exhibit-items { grid-row: 1; grid-column: 6; margin-left: 6px; }
+  .exhibit-btn { padding: 9px 1px; font-size: 12px; }
   .inspect-card { top: 58px; right: 12px; width: 32vw; max-height: calc(100vh - 68px); padding: 12px; overflow-y: auto; }
   .inspect-card .tags { display: none; }
   .inspect-card p { font-size: 12px; }

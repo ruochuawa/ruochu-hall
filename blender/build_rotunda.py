@@ -23,7 +23,7 @@ H_WAIN, H_WALL, H_CORN = 1.1, 7.6, 9.1
 DOME_R, DOME_Y, DOME_H = 12.7, 9.2, 6.8
 NICHE_D = 16.3
 NICHE_W, NICHE_S = 2.35, 3.7
-EXHIBIT = {'guard': -2, 'player': -1, 'hall': 1, 'yours': 2}
+EXHIBIT = {'course': -2, 'contest': -1, 'site': 1, 'game': 2}  # 课程设计、竞赛、网站和工具、游戏
 
 # ------------------------------------------------------------ 材质
 MATS = {  # 颜色, 金属度, 粗糙度
@@ -33,6 +33,8 @@ MATS = {  # 颜色, 金属度, 粗糙度
     'FloorGold': ('#dcae52', 1, .25), 'Leaf': ('#3d7d53', 0, .8), 'Cushion': ('#1f5788', 0, .85),
     'Pcb': ('#0f5a45', 0, .4), 'Black': ('#14171c', 0, .4), 'Silver': ('#c9d0d8', 1, .3),
     'Paper': ('#f4f1ea', 0, .7),
+    'Cobble': ('#8b8f94', 0, .85), 'CobbleDark': ('#686d73', 0, .85), 'Plank': ('#b98f57', 0, .75), 'PlankDark': ('#8f6a3b', 0, .75),
+    'Grass': ('#6f9f48', 0, .9), 'Dirt': ('#7b5a3e', 0, .9), 'Ice': ('#bfe4f4', 0, .12),
     'Lamp': ('#ffd9a0', 0, .5), 'Glow': ('#9fd8ff', 0, .5),
 }
 MAT_IDX = {n: i for i, n in enumerate(MATS)}
@@ -431,9 +433,153 @@ def panel(fr, s, y, w, h):
     box(PROPS, 'Black', fr, (s, y, NICHE_D - .09), (w + .08, h + .08, .06), .01)
 
 
+def tilted(fr, s, y, d, deg):
+    """斜放的板子：返回 bb(横, 板面向上, 离板面高度)，原点在板子下沿正中"""
+    t = math.radians(deg)
+    return lambda a, b, c: fr(s + a, y + b * cos(t) + c * sin(t), d + b * sin(t) - c * cos(t))
+
+
+def cubes(fr, o, u, cells):
+    """方块堆：cells 是 {(横, 高, 深): 材质}，只留露在外面的面。o 是底面正中"""
+    side = {(-1, 0, 0): (0, 4, 6, 2), (1, 0, 0): (1, 3, 7, 5), (0, -1, 0): (0, 1, 5, 4), (0, 1, 0): (2, 6, 7, 3), (0, 0, -1): (0, 2, 3, 1), (0, 0, 1): (4, 5, 7, 6)}
+    by = {}
+    for (i, j, k), mat in cells.items():
+        for (a, b, c), quad in side.items():
+            if (i + a, j + b, k + c) in cells:
+                continue
+            vs, fs = by.setdefault(mat, ([], []))
+            fs.append([len(vs) + n for n in range(4)])
+            mid = Vector(fr(o[0] + (i + .5 + a) * u, o[1] + (j + .5 + b) * u, o[2] + (k + .5 + c) * u))
+            pts = [Vector(fr(o[0] + (i + (q & 1)) * u, o[1] + (j + (q >> 1 & 1)) * u, o[2] + (k + (q >> 2)) * u)) for q in quad]
+            if (pts[1] - pts[0]).cross(pts[2] - pts[0]).dot(mid - pts[0]) < 0:
+                pts.reverse()
+            vs += pts
+    for mat, (vs, fs) in by.items():
+        put(PROPS, mat, vs, fs)
+
+
+def crystal(fr, s, y, d, r, h, lean=0.):
+    """两头尖的冰晶，底尖在 y"""
+    ring = [fr(s + lean * .4 + r * cos(pi / 4 + i * pi / 2), y + h * .4, d + r * sin(pi / 4 + i * pi / 2)) for i in range(4)]
+    vs = [fr(s, y, d), fr(s + lean, y + h, d)] + ring
+    put(PROPS, 'Ice', vs, [(0, 2 + i, 2 + (i + 1) % 4) for i in range(4)] + [(1, 2 + (i + 1) % 4, 2 + i) for i in range(4)], solid=True)
+
+
+def course():
+    fr = frame(EXHIBIT['course'])
+    panel(fr, 0, 2.98, 3.4, 1.913)
+    for s in (-1.05, 1.05):
+        pedestal(fr, s, 14.45, 1.5, .95, 1.0)
+    # 自动拨号机：上面两只数码管是第几位，右边一只是号码，下面四排小开关定号码（示意模型，数字在网页里画）
+    bb = tilted(fr, -1.05, 1.0, 14.12, 42)
+    W, H = 1.32, .94
+    b3 = lambda mat, a, b, sx, sy, sc, z=0., bev=.006: box(PROPS, mat, bb, (a, b, .025 + z + sc / 2), (sx, sy, sc), bev)
+    box(PROPS, 'Pcb', bb, (0, H / 2, 0), (W, H, .05), .008)
+    for a, b, w, h in ((-.46, .74, .19, .27), (-.24, .74, .19, .27), (.45, .69, .27, .37)):
+        b3('Paper', a, b, w, h, .07)
+        b3('Black', a, b, w - .03, h - .03, .012, .066, 0)
+    for r in range(4):
+        y = .42 - r * .105
+        b3('Cushion', -.17, y, .80, .066, .045)
+        for i in range(12):
+            b3('Paper', -.17 - .352 + i * .064, y + (.011 if (i * 7 + r * 5) % 3 else -.011), .024, .026, .014, .045, 0)
+        b3('Black', .40, y, .22, .066, .035)
+        for i in range(6):
+            for sy in (-1, 1):
+                b3('Silver', .315 + i * .034, y + sy * .042, .012, .022, .014, bev=0)
+    for a in (.0, .16):
+        b3('Black', a, .74, .09, .22, .04)
+        for i in range(7):
+            for sx in (-1, 1):
+                b3('Silver', a + sx * .056, .655 + i * .028, .026, .011, .014, bev=0)
+    b3('Silver', .585, .14, .09, .09, .03)
+    lathe(PROPS, 'Gold', [(0, .05), (.028, .05), (.028, .085), (0, .085)], 16, frm=lambda x, y, z: bb(.585 + x, .14 + z, y))
+    for sx in (-1, 1):
+        for sy in (.045, H - .045):
+            lathe(PROPS, 'Gold', [(0, .02), (.026, .02), (.026, .033), (0, .033)], 14, frm=lambda x, y, z, a=sx * .615, b=sy: bb(a + x, b + z, y))
+    for sx in (-1.45, -.65):
+        tube(PROPS, 'Gold', [fr(sx, .98, 14.14), fr(sx, .98, 14.85), fr(sx, 1.62, 14.74)], .02, 8)
+    # 函数发生器：示波器上看波形（屏幕在网页里画）
+    o, y0 = 1.05, 1.03
+    bx = lambda mat, a, b, d, sx, sy, sd, bev=.012: box(PROPS, mat, fr, (o + a, y0 + b, d), (sx, sy, sd), bev)
+    bx('Paper', 0, .42, 14.60, 1.32, .80, .46, .035)
+    bx('NavyDeep', 0, .42, 14.365, 1.25, .73, .02, .006)
+    bx('Black', -.17, .45, 14.35, .84, .58, .03, .01)
+    knob = lambda a, b, r, h, mat: lathe(PROPS, mat, [(0, 0), (r, 0), (r * .86, h), (0, h)], 20, frm=lambda x, y, z: fr(o + a + x, y0 + b + z, 14.355 - y))
+    for a, b, r in ((.36, .66, .05), (.52, .66, .05), (.36, .49, .05), (.52, .49, .05), (.36, .33, .036), (.52, .33, .036)):
+        knob(a, b, r, .05, 'Silver')
+    for i in range(4):
+        bx('Gold' if i == 0 else 'Paper', .325 + i * .077, .225, 14.35, .05, .03, .02, .004)
+    for a in (-.45, -.17, .11, .44):
+        knob(a, .115, .034, .06, 'Gold')
+    for sx in (-1, 1):
+        bx('Black', sx * .5, -.01, 14.60, .16, .08, .34, .01)
+        tube(PROPS, 'Black', [fr(o + sx * .66, y0 + .58, 14.62), fr(o + sx * .69, y0 + .76, 14.70), fr(o + sx * .60, y0 + .85, 14.74), fr(o, y0 + .85, 14.74)], .02, 8)
+    for a, end in ((-.45, -.34), (-.17, -.06)):
+        tube(PROPS, 'Black', [fr(o + a, y0 + .115, 14.29), fr(o + a, y0 + .10, 14.20), fr(o + a + .03, y0 - .02, 14.10), fr(o + (a + end) / 2 + .10, y0 - .045, 14.03), fr(o + end + .25, y0 - .045, 14.06)], .012, 8)
+        tube(PROPS, 'Gold', [fr(o + end + .25, y0 - .045, 14.06), fr(o + end + .37, y0 - .045, 14.08)], .017, 8)
+
+
+def game():
+    fr = frame(EXHIBIT['game'])
+    panel(fr, 0, 2.98, 3.4, 1.913)
+    for s in (-1.05, 1.05):
+        pedestal(fr, s, 14.45, 1.5, .95, 1.0)
+    # 星渊：祭坛和冰晶（中间的裂隙和符文环在网页里画，会动）
+    o = -1.05
+    box(PROPS, 'Cobble', fr, (o, .99, 14.45), (1.16, .08, .84), .01)
+    box(PROPS, 'NavyDeep', fr, (o, 1.06, 14.45), (.92, .07, .64), .01)
+    box(PROPS, 'Gold', fr, (o, 1.10, 14.45), (.80, .02, .54), .004)
+    box(PROPS, 'Ice', fr, (o, 1.13, 14.45), (.48, .06, .32), .01)
+    for sx in (-1, 1):
+        for sd in (-1, 1):
+            box(PROPS, 'Cobble', fr, (o + sx * .50, 1.07, 14.45 + sd * .34), (.10, .10, .10), .008)
+            box(PROPS, 'Ice', fr, (o + sx * .50, 1.135, 14.45 + sd * .34), (.05, .035, .05), .004)
+        crystal(fr, o + sx * .56, 1.42, 14.42, .052, .28)
+        crystal(fr, o + sx * .40, 1.24, 14.22, .034, .18)
+        crystal(fr, o + sx * .30, 1.15, 14.50, .030, .20, sx * .09)
+    crystal(fr, o, 1.98, 14.45, .055, .24)
+    # 联机伙伴和石头小屋：木板打底，石头砌墙，屋顶铺木板
+    u, cells = .105, {}
+    pick = lambda i, j, k: (i * 37 + j * 91 + k * 53 + i * j * 17 + j * k * 29) % 7 < 3
+    for i in range(-7, 7):
+        for k in range(-5, 5):
+            cells[i, 0, k] = 'Grass'
+    x0, x1, z0, z1 = -4, 3, -2, 3
+    for i in range(x0, x1 + 1):
+        for k in range(z0, z1 + 1):
+            if i in (x0, x1) or k in (z0, z1):
+                cells[i, 1, k] = 'PlankDark' if pick(i, 1, k) else 'Plank'
+                for j in (2, 3, 4, 5):
+                    cells[i, j, k] = 'CobbleDark' if pick(i, j, k) else 'Cobble'
+            cells[i, 6, k] = 'PlankDark' if k % 2 else 'Plank'
+    for j in (1, 2, 3):
+        del cells[-1, j, z0]
+        cells[-1, j, z0 + 1] = 'Black' if j > 1 else 'PlankDark'
+    del cells[-3, 3, z0]
+    cells[-3, 3, z0 + 1] = 'Glow'
+    for j in (1, 2, 3):
+        cells[5, j, 1] = 'PlankDark'
+    for i in (4, 5, 6):
+        for k in (0, 1, 2):
+            for j in (4, 5):
+                cells[i, j, k] = 'Leaf'
+            if i == 5 or k == 1:
+                cells[i, 6, k] = 'Leaf'
+    cubes(fr, (1.05, .955, 14.45), u, cells)
+    # 门口的小人
+    m = lambda mat, a, b, sx, sy, sd: box(PROPS, mat, fr, (1.05 + .20 + a, 1.06 + b, 14.09), (sx, sy, sd), .003)
+    for sx in (-1, 1):
+        m('Navy', sx * .022, .05, .04, .10, .045)
+        m('Plank', sx * .064, .155, .036, .11, .042)
+    m('Cushion', 0, .155, .09, .11, .046)
+    m('Plank', 0, .25, .085, .08, .085)
+    m('Black', 0, .295, .092, .03, .092)
+
+
 def exhibits():
-    # 播放器：放大的开发板斜放在台上，连着后面的显示屏
-    fr = frame(EXHIBIT['player'])
+    # 竞赛：正中是播放器，放大的开发板斜放在台上，连着后面的显示屏
+    fr = frame(EXHIBIT['contest'])
     pedestal(fr, 0, 14.35, 2.1, .95, 1.0)
     panel(fr, 0, 2.98, 3.4, 1.913)
     t = math.radians(42)
@@ -480,15 +626,36 @@ def exhibits():
         tube(PROPS, 'Gold', [fr(sx, 1.0, 14.0), fr(sx, 1.0, 14.82), fr(sx, 1.75, 14.68)], .022, 8)
     tube(PROPS, 'Black', [fr(.30, 1.82, 14.66), fr(.30, 1.93, 14.82), fr(.36, 1.7, 15.2), fr(.42, 1.2, 15.6), fr(.42, 1.3, 16.0), fr(.40, 1.9, 16.2), fr(.40, 2.1, 16.22)], .028, 8)
 
-    # 三维展厅：这座展馆自己的剖开模型
-    fr = frame(EXHIBIT['hall'])
-    c = fr(0, 0, 14.4)
+    # 两边是奖杯和两枚奖牌
+    pedestal(fr, -1.68, 14.75, .7, 1.05, .7)
+    x, _, z = fr(-1.68, 0, 14.75)
+    lathe(PROPS, 'NavyDeep', [(0, 1.07), (.24, 1.07), (.24, 1.20), (.20, 1.22), (0, 1.22)], 40, (x, z))
+    lathe(PROPS, 'Gold', [(0, 1.22), (.17, 1.22), (.16, 1.25), (.07, 1.29), (.035, 1.36), (.05, 1.40), (.035, 1.44), (.05, 1.48), (.16, 1.55), (.215, 1.66), (.235, 1.84),
+                          (.25, 1.86), (.235, 1.875), (.21, 1.86), (.19, 1.68), (0, 1.58)], 48, (x, z))
+    for sx in (-1, 1):
+        tube(PROPS, 'Gold', [fr(-1.68 + sx * (.215 + .13 * sin(pi * i / 14)), 1.80 - .22 * i / 14, 14.75) for i in range(15)], .016, 8)
+    pedestal(fr, 1.67, 14.75, .82, .95, .7)
+    for sx in (-1, 1):
+        lathe(PROPS, 'NavyDeep', [(0, .96), (.13, .96), (.10, 1.01), (0, 1.01)], 32, fr(1.67 + sx * .21, 0, 14.75)[::2])
+        disc = lambda x_, y, z_, sx=sx: fr(1.67 + sx * .21 + x_ * .85, 1.2 + z_ * .85, 14.75 + y)
+        lathe(PROPS, 'Gold' if sx < 0 else 'Silver', [(0, -.025), (.20, -.025), (.225, -.012), (.225, .012), (.20, .025), (0, .025)], 48, frm=disc)
+        lathe(PROPS, 'Navy', [(0, -.032), (.155, -.032), (.155, -.02), (0, -.02)], 48, frm=disc)
+        star = []
+        for i in range(10):
+            q, rr = pi / 2 + i * pi / 5, (.115 if i % 2 == 0 else .048)
+            star.append((rr * cos(q), rr * sin(q)))
+        vs = [disc(a, -.045, b) for a, b in star] + [disc(a, -.03, b) for a, b in star]
+        put(PROPS, 'Gold' if sx < 0 else 'Silver', vs, [tuple(range(10)), tuple(range(19, 9, -1))] + [(i, (i + 1) % 10, 10 + (i + 1) % 10, 10 + i) for i in range(10)], solid=True)
+
+    # 网站和工具：这座展馆自己的剖开模型
+    fr = frame(EXHIBIT['site'])
+    c = fr(.75, 0, 14.4)
     for mat, prof in (('Stone', [(0, 0), (1.02, 0), (1.02, .12), (0, .12)]), ('Navy', [(0, .1), (.92, .1), (.92, .92), (0, .92)]),
                       ('Gold', [(0, .14), (.935, .14), (.935, .175), (0, .175)]), ('Gold', [(0, .82), (.935, .82), (.935, .855), (0, .855)]),
                       ('Stone', [(0, .90), (1.0, .90), (1.0, .98), (0, .98)])):
         lathe(PROPS, mat, prof, 64, (c[0], c[2]))
-    panel(fr, 0, 2.98, 3.4, 1.913)
-    K, th = .062, EXHIBIT['hall'] * BAY + pi  # 缺口朝向观众
+    panel(fr, .52, 2.98, 2.9, 1.631)
+    K, th = .062, EXHIBIT['site'] * BAY + pi  # 缺口朝向观众
 
     def mini(p):
         x, z = p[0] * K, p[2] * K
@@ -510,10 +677,9 @@ def exhibits():
     dome(PROPS, 48, 10, False)
     XF[0] = None
 
-    # 用量守卫：一根会涨的量柱，两道金环是两条线（液柱在网页里画）
-    fr = frame(EXHIBIT['guard'])
-    pedestal(fr, -1.35, 14.6, 1.05, .95, 1.05)
-    x, _, z = fr(-1.35, 0, 14.6)
+    # 旁边是用量守卫：一根会涨的量柱，两道金环是两条线（液柱在网页里画）
+    pedestal(fr, -1.45, 14.6, .95, .95, .95)
+    x, _, z = fr(-1.45, 0, 14.6)
     for y, r, h in ((.97, .36, .10), (1.07, .29, .06), (3.42, .29, .06), (3.48, .34, .09)):
         lathe(PROPS, 'Gold', [(0, y), (r, y), (r, y + h), (0, y + h)], 40, (x, z))
     for f in (.60, .88):
@@ -522,30 +688,9 @@ def exhibits():
     for i in range(4):
         q = pi / 4 + i * pi / 2
         tube(PROPS, 'Gold', [(x + .27 * cos(q), 1.1, z + .27 * sin(q)), (x + .27 * cos(q), 3.45, z + .27 * sin(q))], .014, 6)
-    panel(fr, .52, 2.98, 2.9, 1.631)
 
-    # 空展位：先摆着奖杯和两枚奖牌
-    fr = frame(EXHIBIT['yours'])
-    panel(fr, 0, 3.02, 3.4, 1.913)
-    pedestal(fr, 0, 14.4, .95, 1.05, .95)
-    x, _, z = fr(0, 0, 14.4)
-    lathe(PROPS, 'NavyDeep', [(0, 1.07), (.24, 1.07), (.24, 1.20), (.20, 1.22), (0, 1.22)], 40, (x, z))
-    lathe(PROPS, 'Gold', [(0, 1.22), (.17, 1.22), (.16, 1.25), (.07, 1.29), (.035, 1.36), (.05, 1.40), (.035, 1.44), (.05, 1.48), (.16, 1.55), (.215, 1.66), (.235, 1.84),
-                          (.25, 1.86), (.235, 1.875), (.21, 1.86), (.19, 1.68), (0, 1.58)], 48, (x, z))
-    for sx in (-1, 1):
-        tube(PROPS, 'Gold', [fr(sx * (.215 + .13 * sin(pi * i / 14)), 1.80 - .22 * i / 14, 14.4) for i in range(15)], .016, 8)
-    for sx in (-1, 1):
-        pedestal(fr, sx * 1.35, 14.75, .75, .75, .75)
-        lathe(PROPS, 'NavyDeep', [(0, .76), (.16, .76), (.13, .82), (0, .82)], 32, fr(sx * 1.35, 0, 14.75)[::2])
-        disc = lambda x_, y, z_, sx=sx: fr(sx * 1.35 + x_, 1.05 + z_, 14.75 + y)
-        lathe(PROPS, 'Gold' if sx < 0 else 'Silver', [(0, -.025), (.20, -.025), (.225, -.012), (.225, .012), (.20, .025), (0, .025)], 48, frm=disc)
-        lathe(PROPS, 'Navy', [(0, -.032), (.155, -.032), (.155, -.02), (0, -.02)], 48, frm=disc)
-        star = []
-        for i in range(10):
-            q, rr = pi / 2 + i * pi / 5, (.115 if i % 2 == 0 else .048)
-            star.append((rr * cos(q), rr * sin(q)))
-        vs = [disc(a, -.045, b) for a, b in star] + [disc(a, -.03, b) for a, b in star]
-        put(PROPS, 'Gold' if sx < 0 else 'Silver', vs, [tuple(range(10)), tuple(range(19, 9, -1))] + [(i, (i + 1) % 10, 10 + (i + 1) % 10, 10 + i) for i in range(10)], solid=True)
+    course()
+    game()
 
 
 # ------------------------------------------------------------ 场景
@@ -605,8 +750,8 @@ def light(kind, loc, energy, color, **kw):
     return o
 
 
-SCREENS = {'player': (0, 2.98, 3.4, 1.913, (.55, .75, 1)), 'hall': (0, 2.98, 3.4, 1.913, (.35, .6, 1)),
-           'guard': (.52, 2.98, 2.9, 1.631, (.35, .8, .85)), 'yours': (0, 3.02, 3.4, 1.913, (1, .8, .5))}
+SCREENS = {'course': (0, 2.98, 3.4, 1.913, (.45, .75, .9)), 'contest': (0, 2.98, 3.4, 1.913, (.55, .75, 1)),
+           'site': (.52, 2.98, 2.9, 1.631, (.35, .65, 1)), 'game': (0, 2.98, 3.4, 1.913, (.45, .6, 1))}
 
 
 def lighting(day):

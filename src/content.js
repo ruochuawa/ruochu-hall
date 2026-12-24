@@ -1,18 +1,62 @@
-// 展厅里的所有文字。想换成自己的作品，从这个文件改起。
+// 展厅里的文字。想换成自己的作品，从这个文件改起。
 //
-// sign 是展台上方的名牌，要短；title、badge、desc、tags 写在点开后的说明卡片上；
-// href 是“打开项目”按钮的网址，不写就没有这个按钮；video 是视频网址，写了就能点大屏播放（只有 player 展台有大屏视频）；
-// panel 是展板上画的字，rows 每一行是 [小标题, 内容]。
+// EXHIBITS 是每件展品的字：
+//   sign 是短名字，写在大屏和手机的目录上；title、badge、desc、tags 写在点开后的说明卡片上；
+//   href 是“打开项目”按钮的网址，不写就没有这个按钮；
+//   img 和 facts 是展台大屏上的配图和几条要点，图片放在 public/pictures/ 里；
+//   panel 是整块写字的展板，rows 每一行是 [小标题, 内容]；
+//   video 是视频网址，写了就能点大屏播放（只有 player 能放视频）。
+// GROUPS 是分类，在文件最后。
 
 export const EXHIBITS = {
-  // 四处展台，位置见 hall.js 的 EXHIBIT_BAY，大屏上的画面在 hall-art.js 里画
+  // 四个展台上的作品，位置见 hall.js 的 BOOTHS。player、hall、guard 的大屏在 hall-art.js 里画，其余用这里的字和图
   player: {
     sign: 'FPGA 播放器',
     title: 'FPGA 数字媒体播放器',
-    badge: '硬件项目',
-    desc: '在一块 FPGA（可以自己定义内部电路的芯片）开发板上做的播放器：从存储卡读图片、音乐和字幕，显示到高清屏幕上，切图带动画。台上是示意模型，大屏是画出来的示意画面，真机照片在项目页里。',
+    badge: '竞赛作品',
+    desc: '在一块 FPGA（能自己定义内部电路的芯片）开发板上做的播放器：读存储卡里的图片、音乐和字幕，显示到高清屏幕上。三人参赛，由我独立主导，代码主要由 AI 生成，拿了全国大学生嵌入式芯片与系统设计竞赛全国总决赛三等奖。台上和大屏都是示意，真机照片在项目页里。',
     tags: ['FPGA', 'Verilog', '存储卡', '高清视频输出'],
     href: 'https://github.com/ruochuawa/fpga-player',
+  },
+  dialer: {
+    sign: '自动拨号机',
+    title: '能随便改号码的自动拨号机',
+    badge: '数字电路',
+    desc: '用计数器、选择芯片和逻辑门搭的，没有单片机：一秒拨一位，数码管显示拨到第几位、这一位是几。号码和位数放在小开关里，换号码不用动电路。电路是自己做的，说明和换号码的脚本由 AI 写。台上是示意模型，大屏是仿真画面。',
+    tags: ['74 系列芯片', '没有单片机', 'Proteus 仿真'],
+    href: 'https://github.com/ruochuawa/auto-dialer',
+    img: '/pictures/dialer-running.webp',
+    facts: ['1 到 15 位的号码都能设', '例子号码 12345678901 在仿真里逐位正确，拨完停一拍，再从头来'],
+  },
+  generator: {
+    sign: '函数发生器',
+    title: '用八个运放搭的函数发生器',
+    badge: '模拟电路',
+    desc: '同时输出方波、三角波和正弦波，频率分三档，幅度也能调。全部是模拟电路，没有用专门的波形芯片。方案和电路是自己做的，说明由 AI 整理。台上是示意模型，大屏上是仿真示波器的画面，数字也都来自仿真。',
+    tags: ['TL081 运算放大器', '三种波形', 'Multisim 仿真'],
+    href: 'https://github.com/ruochuawa/function-generator',
+    img: '/pictures/function-generator.webp',
+    facts: ['仿真里量到的频率从约 5.8 Hz 到 4.9 kHz', '调幅度基本不影响频率：幅度从 40% 拧到 60%，频率只从约 532 Hz 变到 516 Hz'],
+  },
+  stars: {
+    sign: '星渊模组',
+    title: '我的世界冒险模组《星渊》',
+    badge: '游戏模组',
+    desc: '给《我的世界》1.20.1 加的一条冒险线：从末地继续往下，走进几个新世界，各有自己的生物、建筑、装备和首领。我定世界观、玩法和数值，代码和素材主要由 AI 生成。还在开发，前两个世界已经成形。',
+    tags: ['Java', 'Forge 模组', '脚本生成素材'],
+    href: 'https://github.com/ruochuawa/shattered-stars',
+    img: '/pictures/xingyuan-rift.webp',
+    facts: ['约 70 种生物和首领，49 座建筑，325 个配方', '模组代码约 6.6 万行，中英文文本各 1860 条'],
+  },
+  companion: {
+    sign: '联机伙伴',
+    title: '陪我联机玩《我的世界》的 AI 伙伴',
+    badge: '游戏伙伴',
+    desc: '会进到游戏里跟我一起玩：听得懂中文，能挖矿、合成、盖房、打怪、送东西，没人派活时自己找事做。底子是开源项目 Mindcraft，我在上面改，代码主要由 AI 生成。大屏上的图是用网页查看器画的测试世界，不是游戏截图。',
+    tags: ['JavaScript', '大语言模型', '底子是 Mindcraft'],
+    href: 'https://github.com/ruochuawa/minecraft-ai-companion',
+    img: '/pictures/companion-hut.webp',
+    facts: ['照图纸盖 116 块的小屋，每块的位置和朝向都对', '37 组不用开游戏的检查全部通过'],
   },
   hall: {
     sign: '三维展厅',
@@ -30,16 +74,17 @@ export const EXHIBITS = {
     href: 'https://github.com/ruochuawa/claude-context-guard',
   },
   yours: {
-    sign: '你的展位',
-    title: '这个展位留给你',
-    badge: '空展位',
-    desc: '把项目下载到自己电脑上，改几处就能变成你的展厅：文字在 src/content.js，大屏上的画面在 src/hall-art.js，建筑和展品在 blender/build_rotunda.py。',
-    tags: ['改文字', '换画面', '换建筑'],
+    sign: '换成你的',
+    title: '换成你自己的',
+    badge: '动手改',
+    desc: '把项目下载到自己电脑上，改几处就能变成你的展厅：文字、分类和配图在 src/content.js，播放器、平面图和用量守卫这三块大屏画在 src/hall-art.js，建筑和展品在 blender/build_rotunda.py。',
+    tags: ['改文字', '换配图', '换建筑'],
     panel: {
       title: '换成你自己的',
+      sub: '改几处，这里就是你的展厅',
       rows: [
-        ['改文字', 'src/content.js · 名牌、说明卡片和展板'],
-        ['换画面', 'src/hall-art.js · 四块大屏上画的东西'],
+        ['改文字', 'src/content.js · 名牌、分类、说明和展板'],
+        ['换配图', 'public/pictures/ · 再到 content.js 里改 img'],
         ['换建筑', 'blender/build_rotunda.py · 改完要重新算光影'],
       ],
     },
@@ -118,4 +163,14 @@ export const EXHIBITS = {
       ],
     },
   },
+};
+
+// 分类：前四类是四个展台，键和 hall.js 的 BOOTHS 一致；最后一类是窗前的展板。目录按这个顺序排。
+// name 写在展台上方的名牌和目录上，short 是手机目录上的短名字，items 是这一类的展品
+export const GROUPS = {
+  contest: { name: '竞赛', short: '竞赛', items: ['player'] },
+  course: { name: '课程设计', short: '课设', items: ['dialer', 'generator'] },
+  game: { name: '游戏', short: '游戏', items: ['stars', 'companion'] },
+  site: { name: '网站和工具', short: '网站', items: ['hall', 'guard', 'yours'] },
+  how: { name: '展厅怎么做的', short: '做法', items: ['light', 'load', 'walk', 'figure'] },
 };

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { createAvatar } from './avatar.js';
-import { EXHIBITS } from './content.js';
+import { EXHIBITS, GROUPS } from './content.js';
 import { createDemoVideo } from './demo-video.js';
 import { createHall, exhibitView, TALL_ASPECT } from './hall.js';
 import { downloadDay, localUrl } from './hall-files.js';
@@ -16,7 +16,7 @@ const show = (el, on) => el.classList.toggle('hidden', !on);
 const hint = $('orbit-hint');
 const hasTouch = navigator.maxTouchPoints > 0;
 
-const hall = createHall({ renderer, scene, exhibits: EXHIBITS, lowPower: isSoftwareGpu });
+const hall = createHall({ renderer, scene, exhibits: EXHIBITS, groups: GROUPS, lowPower: isSoftwareGpu });
 const overview = createOverview({ camera, canvas });
 const player = createPlayer({ camera, canvas });
 const avatar = createAvatar({ scene, camera, warmUp, onChange: showHint });
@@ -33,6 +33,7 @@ export async function openHall() {
   shown = true;
   quality.hold(5000); // 刚摆好那几秒还在准备白天的贴图
   renderView();
+  hall.loadPictures(); // 展台大屏上的配图
   downloadDay().catch(() => {}); // 没下成不要紧，切到白天时会再下
 }
 
@@ -205,16 +206,58 @@ $('btn-profile-toggle').addEventListener('click', () => {
   listTucked = false;
   list.classList.toggle('hidden');
 });
-$('exhibit-list').append(...Object.entries(EXHIBITS).map(([name, item]) => {
+// 目录一次只展开一类，不然手机上放不下
+function listButton(className, full, short) {
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = 'exhibit-btn';
+  btn.className = className;
   btn.innerHTML = '<span class="exhibit-full"></span><span class="exhibit-short"></span>';
-  btn.children[0].textContent = item.title;
-  btn.children[1].textContent = item.sign;
-  btn.addEventListener('click', () => openCard(name));
+  btn.children[0].textContent = full;
+  btn.children[1].textContent = short;
   return btn;
-}));
+}
+const groups = Object.values(GROUPS).map(({ name, short, items }, i) => {
+  const head = listButton('exhibit-group', name, short);
+  const box = document.createElement('div');
+  box.className = 'exhibit-items';
+  box.id = `exhibit-group-${i}`;
+  head.setAttribute('aria-controls', box.id);
+  head.addEventListener('click', () => openGroup(box.hidden ? i : -1));
+  const buttons = items.map((key) => {
+    const btn = listButton('exhibit-btn', EXHIBITS[key].title, EXHIBITS[key].sign);
+    btn.dataset.key = key;
+    btn.addEventListener('click', () => openCard(key));
+    return btn;
+  });
+  box.append(...buttons);
+  $('exhibit-list').append(head, box);
+  return { head, box, buttons };
+});
+function openGroup(index) {
+  groups.forEach(({ head, box }, i) => {
+    box.hidden = i !== index;
+    head.setAttribute('aria-expanded', String(i === index));
+  });
+}
+// 点了哪件，就展开那一类并标出来；传 null 只去掉标记
+function markInList(name) {
+  groups.forEach(({ buttons }, i) => {
+    for (const btn of buttons) {
+      if (btn.dataset.key === name) {
+        btn.setAttribute('aria-current', 'true');
+        openGroup(i);
+      } else btn.removeAttribute('aria-current');
+    }
+  });
+}
+openGroup(0);
+
+// 说明卡片不管从哪里关掉，大屏都接着轮换
+new MutationObserver(() => {
+  if (!card.classList.contains('hidden')) return;
+  hall.setWork(null);
+  markInList(null);
+}).observe(card, { attributeFilter: ['class'] });
 
 // 窄屏和竖屏放不下目录和说明两张卡片
 const onlyOneCardFits = () => window.innerWidth <= 1100 || window.innerWidth / window.innerHeight <= TALL_ASPECT;
@@ -224,6 +267,8 @@ function openCard(name) {
   if (onlyOneCardFits()) tuckList();
   hint.classList.add('fade');
   if (mode === 'overview') overview.show(name);
+  hall.setWork(name);
+  markInList(name);
   $('inspect-badge').textContent = item.badge;
   $('inspect-title').textContent = item.title;
   $('inspect-desc').textContent = item.desc;

@@ -65,12 +65,23 @@ function reachable() {
   return [...seen].map((k) => k.split(',').map((n) => n * STEP));
 }
 
-test('八个展品跟前都走得到', () => {
+test('每个展品跟前都走得到', () => {
   const spots = reachable();
   for (const name of Object.keys(EXHIBITS)) {
     const { target } = exhibitView(name, 50, 16 / 9);
     const nearest = Math.min(...spots.map(([x, z]) => Math.hypot(x - target.x, z - target.z)));
     assert.ok(nearest < 3.2, `${name} 最近只能走到 ${nearest.toFixed(2)} 米`);
+  }
+});
+
+test('手机横着拿时，镜头往右让，展品就靠左', () => {
+  for (const name of Object.keys(EXHIBITS)) {
+    const plain = exhibitView(name, 56, 2.1);
+    const { pos, target, azimuth } = exhibitView(name, 56, 2.1, 0.6);
+    for (const [moved, from] of [[pos, plain.pos], [target, plain.target]]) {
+      const right = (moved.x - from.x) * Math.cos(azimuth) - (moved.z - from.z) * Math.sin(azimuth);
+      assert.ok(Math.abs(right - 0.6) < 1e-6, `${name} 往右让了 ${right.toFixed(2)} 米`);
+    }
   }
 });
 

@@ -1,5 +1,5 @@
-// 展馆里用画布画的东西：名牌、四块大屏、窗前的四块展板、芯片标签、噪声图。
-// 名牌、窗前展板和空展位上的字在 content.js 里，其余画在这里。
+// 展馆里用画布画的东西：名牌、展台大屏、窗前的四块展板、芯片标签、台上展品的小屏幕、噪声图。
+// 名牌、窗前展板和多数大屏上的字在 content.js 里，播放器、平面图、用量守卫三块大屏画在这里。
 import * as THREE from 'three';
 
 const SANS = '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
@@ -249,7 +249,7 @@ export function createPlanScreen() {
   const star = [];
   for (let i = 0; i < 20; i++) star.push(at((i * BAY) / 2, i % 2 ? 5.5 : 8.15));
   line(star, true);
-  [['播放器', -1], ['展厅', 1], ['守卫', -2], ['空位', 2]].forEach(([s, k]) => {
+  [['竞赛', -1], ['网站', 1], ['课设', -2], ['游戏', 2]].forEach(([s, k]) => {
     const [x, y] = at(k * BAY, 14.7);
     text(ctx, s, x, y, `700 25px ${SANS}`, GOLD, 'center');
   });
@@ -312,35 +312,211 @@ export function createGuardScreen() {
   return { texture, update };
 }
 
-// ---------------------------------------------------------------- 按 content.js 里的 panel 画的展板
-// 空展位的大屏：标题加三行，每行 [小标题, 内容]
-export function createListScreen({ title = '', rows = [] } = {}) {
+// ---------------------------------------------------------------- 其他作品：左边一张图，右边几条要点
+// 按像素宽度折行，标点不放在行首
+function wrapText(ctx, str, width) {
+  const lines = [];
+  let line = '';
+  for (const word of str.match(/[\x21-\x7e]+|\s|[^\x21-\x7e\s]/g) ?? []) {
+    if (ctx.measureText(line + word).width > width && !/^[，。、；：）！？”]$/.test(word)) {
+      lines.push(line.trim());
+      line = '';
+    }
+    line += word;
+  }
+  if (line.trim()) lines.push(line.trim());
+  return lines;
+}
+
+function workHead({ name, sub }) {
   const { ctx, texture, w, h } = board(1280, 720);
-  ctx.fillStyle = '#f3ecdc';
+  const g = ctx.createLinearGradient(0, 0, w, h);
+  g.addColorStop(0, '#0f3357');
+  g.addColorStop(1, '#0a2440');
+  ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = '#c39a4a';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(26, 26, w - 52, h - 52);
-  ctx.lineWidth = 1;
-  ctx.strokeRect(38, 38, w - 76, h - 76);
-  text(ctx, title, w / 2, 116, `700 62px ${SERIF}`, NAVY, 'center', w - 180);
-  ctx.fillStyle = '#c39a4a';
-  ctx.fillRect(w / 2 - 48, 168, 96, 4);
+  text(ctx, name, 56, 92, `700 62px ${SERIF}`, SILK, 'left', 1166);
+  text(ctx, sub, 58, 160, `400 32px ${SANS}`, '#b9d4ec', 'left', 1164);
+  ctx.fillStyle = GOLD;
+  ctx.fillRect(58, 200, 84, 4);
+  return { ctx, texture, w, h };
+}
+
+// facts 是 content.js 里的几条要点；图等进了展厅再在后台下，没下好先空着
+export function createWorkScreen({ name, sub, facts }) {
+  const { ctx, texture } = workHead({ name, sub });
+  const box = { x: 58, y: 236, w: 640, h: 440 };
+  ctx.fillStyle = 'rgba(255,255,255,.06)';
+  ctx.fillRect(box.x, box.y, box.w, box.h);
+  let y = 268;
+  for (const fact of facts) {
+    ctx.font = `400 36px ${SANS}`;
+    const lines = wrapText(ctx, fact, 468);
+    ctx.fillStyle = GOLD;
+    ctx.fillRect(736, y - 8, 14, 14);
+    lines.forEach((line, i) => text(ctx, line, 770, y + i * 52, `400 36px ${SANS}`, SILK));
+    y += lines.length * 52 + 30;
+  }
+  function setPicture(image) {
+    const k = Math.max(box.w / image.width, box.h / image.height); // 铺满画框，多出来的裁掉
+    const sw = box.w / k;
+    const sh = box.h / k;
+    ctx.drawImage(image, (image.width - sw) / 2, (image.height - sh) / 2, sw, sh, box.x, box.y, box.w, box.h);
+    ctx.strokeStyle = GOLD;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(box.x, box.y, box.w, box.h);
+    texture.needsUpdate = true;
+  }
+  return { texture, setPicture };
+}
+
+// 没有配图的作品：标题、副标题加三行，每行 [小标题, 内容]，放不下的字会被压窄
+export function createListScreen({ title = '', sub = '', rows = [] } = {}) {
+  const { ctx, texture } = workHead({ name: title, sub });
   rows.slice(0, 3).forEach(([name, what], i) => {
-    const y = 254 + i * 142;
-    ctx.fillStyle = '#c39a4a';
-    ctx.save();
-    ctx.translate(130, y + 20);
-    ctx.rotate(Math.PI / 4);
-    ctx.fillRect(-13, -13, 26, 26);
-    ctx.restore();
-    text(ctx, name, 186, y, `700 44px ${SERIF}`, NAVY, 'left', 980);
-    text(ctx, what, 186, y + 50, `400 27px ${SANS}`, '#4b5b6b', 'left', 980);
+    const y = 236 + i * 150;
+    ctx.fillStyle = 'rgba(255,255,255,.06)';
+    ctx.fillRect(58, y, 1164, 126);
+    ctx.fillStyle = GOLD;
+    ctx.fillRect(58, y, 8, 126);
+    text(ctx, name, 104, y + 65, `700 46px ${SERIF}`, GOLD, 'left', 300);
+    text(ctx, what, 430, y + 65, `400 34px ${SANS}`, SILK, 'left', 770);
   });
   return texture;
 }
 
-// 窗前的展板：标题、副标题加五行，每行 [小标题, 内容]，放不下的字会被压窄
+// ---------------------------------------------------------------- 拨号机的三只数码管：两只是第几位，一只是号码
+const SEGMENTS = ['abcdef', 'bc', 'abged', 'abgcd', 'fgbc', 'afgcd', 'afgedc', 'abc', 'abcdefg', 'abcdfg'];
+const DIAL = [...'12345678901'];
+
+export function createDialerDigits() {
+  const { ctx, texture, w, h } = board(384, 176); // 三只并排，每只 128 宽
+  const S = { a: [30, 22, 98, 22], b: [98, 22, 98, 88], c: [98, 88, 98, 154], d: [30, 154, 98, 154], e: [30, 88, 30, 154], f: [30, 22, 30, 88], g: [30, 88, 98, 88] };
+  let shown = -1;
+  function update(t) {
+    const beat = Math.floor(t) % (DIAL.length + 1); // 开头一拍：位数是 00，号码那只熄灭
+    if (beat === shown) return;
+    shown = beat;
+    ctx.fillStyle = '#120708';
+    ctx.fillRect(0, 0, w, h);
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 15;
+    [Math.floor(beat / 10), beat % 10, beat ? DIAL[beat - 1] : null].forEach((n, i) => {
+      for (const [id, [x1, y1, x2, y2]] of Object.entries(S)) {
+        ctx.strokeStyle = n !== null && SEGMENTS[n].includes(id) ? '#ff4f38' : 'rgba(255,70,50,.09)';
+        const inset = x1 === x2 ? [0, 12] : [12, 0]; // 段和段之间留一条缝
+        ctx.beginPath();
+        ctx.moveTo(i * 128 + x1 + inset[0], y1 + inset[1]);
+        ctx.lineTo(i * 128 + x2 - inset[0], y2 - inset[1]);
+        ctx.stroke();
+      }
+    });
+    texture.needsUpdate = true;
+  }
+  update(0);
+  return { texture, update };
+}
+
+// 拨号机的丝印
+export function createDialerArt() {
+  const { ctx, texture, w, h } = board(1024, 729);
+  ctx.clearRect(0, 0, w, h);
+  const X = (a) => (a / 1.32 + 0.5) * w;
+  const Y = (b) => (1 - b / 0.94) * h;
+  ctx.strokeStyle = 'rgba(120,205,165,.42)';
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 6; i++) { // 选择芯片到号码管
+    ctx.beginPath();
+    ctx.moveTo(X(0.31 + i * 0.034), Y(0.46));
+    ctx.lineTo(X(0.31 + i * 0.034), Y(0.485));
+    ctx.lineTo(X(0.36 + i * 0.03), Y(0.51));
+    ctx.stroke();
+  }
+  for (let i = 0; i < 5; i++) { // 计数器到四排选择芯片
+    ctx.beginPath();
+    ctx.moveTo(X(0.24 - i * 0.006), Y(0.7 - i * 0.03));
+    ctx.lineTo(X(0.262 - i * 0.008), Y(0.66 - i * 0.03));
+    ctx.lineTo(X(0.262 - i * 0.008), Y(0.08 + i * 0.105));
+    ctx.stroke();
+  }
+  const s = `600 23px ${SANS}`;
+  text(ctx, '第几位', X(-0.35), Y(0.565), s, SILK, 'center');
+  text(ctx, '号码', X(0.45), Y(0.898), s, SILK, 'center');
+  text(ctx, '示意模型', X(-0.17), Y(0.045), `400 19px ${SANS}`, 'rgba(242,237,225,.75)', 'center');
+  return texture;
+}
+
+// ---------------------------------------------------------------- 示波器：格线一层，波形一层（波形贴图可以左右平移）
+export function createScopeGrid() {
+  const { ctx, texture, w, h } = board(512, 336);
+  ctx.fillStyle = '#041318';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = 'rgba(140,200,210,.24)';
+  ctx.lineWidth = 1.5;
+  for (let i = 1; i < 10; i++) {
+    ctx.beginPath();
+    ctx.moveTo((i * w) / 10, 0);
+    ctx.lineTo((i * w) / 10, h);
+    ctx.stroke();
+  }
+  for (let i = 1; i < 8; i++) {
+    ctx.lineWidth = i === 4 ? 3 : 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, (i * h) / 8);
+    ctx.lineTo(w, (i * h) / 8);
+    ctx.stroke();
+  }
+  return texture;
+}
+
+// 相位照仿真截图：三角波爬升时方波是高的；正弦波比三角波晚五分之一个周期
+export function createScopeWaves() {
+  const tri = (p) => 1 - 4 * Math.abs(((p + 1) % 1) - 0.5);
+  const waves = [(p) => (p % 1 < 0.5 ? 0.86 : -0.86), (p) => 0.92 * Math.sin((p - 0.44) * Math.PI * 2)];
+  return waves.map((other, k) => {
+    const { ctx, texture, w, h } = board(1024, 336);
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 7;
+    [[other, k ? '#7fe0ff' : '#ffd45e'], [(p) => (k ? 0.66 : 0.76) * tri(p), '#7dffa8']].forEach(([f, color]) => {
+      ctx.strokeStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      for (let x = -20; x <= w + 20; x += 1) ctx.lineTo(x, h / 2 - f((x / w) * 4 + 4) * h * 0.4);
+      ctx.stroke();
+    });
+    texture.wrapS = THREE.RepeatWrapping;
+    return texture;
+  });
+}
+
+// ---------------------------------------------------------------- 裂隙外面转的符文环
+export function createRuneBand() {
+  const { ctx, texture, w, h } = board(1024, 64);
+  let seed = 11;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  ctx.strokeStyle = 'rgba(190,235,255,.95)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(-4, 5, w + 8, h - 10);
+  ctx.lineWidth = 4;
+  for (let i = 0; i < 24; i++) {
+    const x = i * (w / 24) + 12;
+    ctx.beginPath();
+    for (let j = 0; j < 3; j++) {
+      ctx.moveTo(x + Math.floor(rand() * 3) * 9, 17 + Math.floor(rand() * 3) * 14);
+      ctx.lineTo(x + Math.floor(rand() * 3) * 9, 17 + Math.floor(rand() * 3) * 14);
+    }
+    ctx.stroke();
+  }
+  texture.wrapS = THREE.RepeatWrapping;
+  return texture;
+}
+
+// ---------------------------------------------------------------- 窗前的四块展板
+// 按 content.js 里的 panel 画：标题、副标题加五行，每行 [小标题, 内容]，放不下的字会被压窄
 const INK = {
   paper: { bg: '#f3ecdc', line: '#c39a4a', head: NAVY, name: '#8a6520', body: '#33475a', soft: '#5d6c7a' },
   navy: { bg: '#0d2c4c', line: '#c39a4a', head: SILK, name: GOLD, body: '#dfe8ef', soft: '#a9c6d6' },

@@ -476,27 +476,28 @@ function createLandClip(rig) {
 // ---------------------------------------------------------------- stopping after a sprint
 
 // Offsets are fractions of leg length, + forward. The front foot stays where the character will stand; the
-// hips drop behind it and then rise over it, so nothing slides once the character has stopped moving.
+// hips drop behind it and then rise over it. The character slides for about 0.33 s, so the rise starts before
+// the slide ends: a lunge held after that reads as a frozen sprint.
 const BRAKE_KEYS = {
-  //         t:  sprint, lunge, held,  rising, standing
-  t: [0, 0.13, 0.42, 0.68, 0.92],
-  hipsF: [0, -0.08, -0.09, -0.04, 0],
-  drop: [0.16, 0.12, 0.11, 0.05, 0.004],
-  lean: [34, 16, 11, 8, 1],
-  look: [28, 12, 7, 5, 1],
-  yaw: [0, 13, 12, 5, 0],
-  frontF: [0.3, 0.1, 0.05, 0.02, 0],
+  //         t:  sprint, lunge, lowest, rising, standing
+  t: [0, 0.1, 0.19, 0.36, 0.56],
+  hipsF: [0, -0.08, -0.085, -0.03, 0],
+  drop: [0.16, 0.12, 0.11, 0.04, 0.004],
+  lean: [34, 16, 12, 6, 1],
+  look: [28, 12, 8, 4, 1],
+  yaw: [0, 13, 12, 4, 0],
+  frontF: [0.3, 0.1, 0.05, 0.015, 0],
   frontPitch: [4, -7, 0, 0, 0],
-  rearF: [-0.6, -0.5, -0.46, -0.24, 0],
-  rearLift: [0.2, 0, 0, 0.05, 0],
-  rearPitch: [70, 58, 52, 34, 0],
+  rearF: [-0.6, -0.5, -0.45, -0.2, 0],
+  rearLift: [0.2, 0, 0, 0.06, 0],
+  rearPitch: [70, 58, 52, 32, 0],
   // front = the arm on the side of the front leg
-  swingFront: [-20, -34, -26, -8, 0],
-  swingRear: [30, 24, 20, 8, 0],
-  lower: [74, 52, 54, 64, 70],
+  swingFront: [-20, -34, -27, -7, 0],
+  swingRear: [30, 24, 20, 6, 0],
+  lower: [74, 52, 54, 65, 70],
   fist: [0.4, 0.1, 0, 0, 0],
-  flexFront: [26, 24, 22, 12, 6],
-  flexRear: [70, 52, 46, 22, 6],
+  flexFront: [26, 24, 22, 11, 6],
+  flexRear: [70, 52, 46, 20, 6],
 };
 
 /** Lunge that catches a sprint, then rises to standing; `front` is the leading leg. */
@@ -508,7 +509,7 @@ function createBrakeClip(rig, name, front) {
   const L = rig.legs.left.len;
   const turn = front === 'left' ? -1 : 1; // the pelvis follows the front leg
   let worst = { reach: 0, phase: 0 };
-  const clip = buildClip(rig, name, duration, 46, (f) => {
+  const clip = buildClip(rig, name, duration, Math.round(duration * 50), (f) => {
     const at = (key) => curve[key](f * duration);
     const pose = {};
     const hipsPos = new THREE.Vector3(0, rig.hipsY - at('drop') * L, -at('hipsF') * L);

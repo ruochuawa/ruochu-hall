@@ -82,7 +82,8 @@ export function createOverview({ camera, canvas }) {
       focused = key;
       camera.fov = homeFov(camera.aspect);
       camera.updateProjectionMatrix();
-      flyTo(key ? exhibitView(key, camera.fov, camera.aspect) : HOME);
+      // 手机横着拿时说明卡片占着右边三分之一，展品再往左让一点
+      flyTo(key ? exhibitView(key, camera.fov, camera.aspect, window.innerHeight <= 500 ? 0.6 : 0) : HOME);
     },
     leave() {
       moving = null;
