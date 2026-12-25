@@ -23,6 +23,7 @@ import {
   createNoiseTexture,
   GUARD_LINES,
 } from './hall-art.js';
+import { createPoolWater } from './pool-water.js';
 
 const R = 13;
 const BAY = Math.PI / 5;
@@ -350,7 +351,16 @@ export function createHall({ renderer, scene, exhibits, groups, lowPower = false
   // ---------------------------------------------------------------- 天空和水
   const sky = add(new THREE.SphereGeometry(120, 48, 32), shader(SKY_FRAG, {}, { side: THREE.BackSide, depthWrite: false }));
   sky.renderOrder = -10;
-  add(new THREE.CircleGeometry(POOL_R - 0.5, 72).rotateX(-Math.PI / 2), shader(WATER_FRAG, {}), new THREE.Vector3(0, 0.36, 0));
+  const stillWater = add(new THREE.CircleGeometry(POOL_R - 0.5, 72).rotateX(-Math.PI / 2), shader(WATER_FRAG, {}), new THREE.Vector3(0, 0.36, 0));
+  // 会动的水。拍倒影时还用原来那片不动的，显卡不支持时也退回原来那片
+  const water = lowPower ? null : createPoolWater({ renderer, shared, envGlsl: ENV_GLSL });
+  if (water) root.add(water.group);
+  const showWater = (live) => {
+    if (!water) return;
+    water.group.visible = live;
+    stillWater.visible = !live;
+  };
+  showWater(true);
 
   // ---------------------------------------------------------------- 中央：转动的金环和芯片
   const core = new THREE.Group();
@@ -620,6 +630,7 @@ export function createHall({ renderer, scene, exhibits, groups, lowPower = false
     const hidden = scene.children.filter((o) => o !== root && o !== cam && o.visible && !o.isLight);
     hidden.forEach((o) => { o.visible = false; });
     core.visible = false;
+    showWater(false);
     const keep = shared.uMix.value;
     shared.uReflect.value = 0;
     applyMix(time);
@@ -628,6 +639,7 @@ export function createHall({ renderer, scene, exhibits, groups, lowPower = false
     scene.remove(cam);
     hidden.forEach((o) => { o.visible = true; });
     core.visible = true;
+    showWater(true);
     (time ? shared.uEnvDay : shared.uEnvNight).value = cubes[time].texture;
     shared.uReflect.value = 1;
     applyMix(keep);
@@ -705,7 +717,7 @@ export function createHall({ renderer, scene, exhibits, groups, lowPower = false
     }
   }
 
-  return { root, load, loadDay, loadPictures, update, applyMix, setDemo, setWork, interactiveMeshes };
+  return { root, load, loadDay, loadPictures, update, applyMix, setDemo, setWork, interactiveMeshes, water };
 }
 
 // ---------------------------------------------------------------- 镜头
@@ -736,9 +748,17 @@ export function exhibitView(key, fovDeg, aspect, side = 0) {
 const PLANTERS = [-4.5, -3.5, -2.5, 2.5, 3.5, 4.5].map((k) => [11.25 * Math.sin(k * BAY), -11.25 * Math.cos(k * BAY)]);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
-export function isHallBlocked(x, z) {
+// 池沿：y 是高度，from 到 to 能站上去；人在地上或水里时，离池心 inner 到 outer 这一圈过不去，要跨
+export const RIM = { y: 0.48, from: 2.86, to: 3.52, inner: 2.70, outer: POOL_R + 0.29 };
+export function hallGround(x, z) {
   const r = Math.hypot(x, z);
-  if (r < POOL_R + 0.35) return true;
+  return r > RIM.from && r < RIM.to ? RIM.y : 0;
+}
+
+// y 是脚下的高度。水池里能走，只有正中间的金环挡着
+export function isHallBlocked(x, z, y = 0) {
+  const r = Math.hypot(x, z);
+  if (r < RIM.outer) return r < 1.24 || (r > RIM.inner && y < RIM.y - 0.04);
   const th = Math.atan2(x, -z);
   const k = Math.round(th / BAY);
   const s = r * Math.sin(th - k * BAY);
@@ -753,7 +773,7 @@ export function isHallBlocked(x, z) {
   return PLANTERS.some(([px, pz]) => Math.hypot(x - px, z - pz) < 0.68);
 }
 
-// 正对着水池走时沿池边绕过去，不会顶在原地
+// 斜着碰到池沿时顺着池边走，不会顶在原地
 export function slideAroundPool(pos, dirX, dirZ, step) {
   const r = Math.hypot(pos.x, pos.z);
   if (r > POOL_R + 0.9) return;
@@ -786,5 +806,5 @@ export function clampHallCamera(p) {
       p.z *= 12.2 / out;
     }
   }
-  p.y = Math.max(0.35, Math.min(7.2, p.y));
+  p.y = Math.max(Math.hypot(p.x, p.z) < 3.6 ? 0.66 : 0.35, Math.min(7.2, p.y)); // 在水池上方时不钻进水里
 }

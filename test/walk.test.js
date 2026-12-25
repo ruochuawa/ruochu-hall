@@ -1,4 +1,4 @@
-// 走动：不穿墙、不进水池、每个展品前都走得到、镜头留在馆里。
+// 走动：不穿墙、水池跨得进也出得来、每个展品前都走得到、镜头留在馆里。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
@@ -10,7 +10,7 @@ globalThis.window = { addEventListener() {} };
 const fakeElement = () => ({ addEventListener() {}, setAttribute() {}, classList: { toggle() {} }, style: {} });
 globalThis.document = { getElementById: fakeElement };
 
-const { clampHallCamera, exhibitView, isHallBlocked, SPAWN } = await import('../src/hall.js');
+const { clampHallCamera, exhibitView, isHallBlocked, RIM, SPAWN } = await import('../src/hall.js');
 const { createPlayer } = await import('../src/player.js');
 const { EXHIBITS } = await import('../src/content.js');
 
@@ -18,33 +18,141 @@ const FRAME = 1 / 60;
 const BAY = Math.PI / 5; // 馆分十格，正前方是第 0 格，展龛在左右第 1、2 格
 const inNiche = (x, z) => [1, 2].some((k) => Math.abs(Math.abs(Math.atan2(x, -z)) - k * BAY) < 0.2);
 const newPlayer = () => createPlayer({ camera: new THREE.PerspectiveCamera(), canvas: fakeElement() });
+// 能松开按键的：松开按键是网页发来的，这里替它发
+function newPlayerWithKeys() {
+  const listeners = {};
+  globalThis.window.addEventListener = (type, fn) => { listeners[type] = fn; };
+  const player = newPlayer();
+  globalThis.window.addEventListener = () => {};
+  return { player, release: (code) => listeners.keyup({ code }) };
+}
 const turnTo = (player, now, yaw) => player.look(-(yaw - now) / 0.0045, 0); // look 收的是鼠标拖了多少像素
 
 test('开始的位置站得住', () => {
   assert.equal(isHallBlocked(SPAWN.x, SPAWN.z), false);
 });
 
-test('朝四面八方冲刺加跳，都出不了馆，也进不了水池', () => {
+const fromCenter = ({ pos }) => Math.hypot(pos.x, pos.z);
+const inWater = (player) => player.pos.y < 0.1 && fromCenter(player) < RIM.inner + 0.01;
+
+// 每一帧都不该出现的事：出馆、钻进水池正中间的金环、卡在池沿的石头里
+function watch(player, note) {
+  let stuck = 0;
+  return (delta) => {
+    const state = player.move(delta);
+    const { pos } = player;
+    const r = fromCenter(player);
+    assert.ok(Number.isFinite(pos.x + pos.y + pos.z), `${note}：位置算坏了`);
+    assert.ok(r >= 1.23, `${note}：钻进了金环，离中心 ${r.toFixed(2)} 米`);
+    assert.ok(r < (inNiche(pos.x, pos.z) ? 13.6 : 12.4), `${note}：走到了离中心 ${r.toFixed(2)} 米`);
+    const inStone = r > RIM.inner + 0.01 && r < RIM.outer - 0.01 && pos.y < RIM.y - 0.06;
+    if (!inStone && r > RIM.outer) assert.ok(!isHallBlocked(pos.x, pos.z), `${note}：走进了不该进的地方`);
+    stuck = inStone && !state.airborne ? stuck + delta : 0; // 碰到边上会被推开，要一点时间
+    assert.ok(stuck < 0.4, `${note}：卡在池沿里了，离中心 ${r.toFixed(2)} 米`);
+    return state;
+  };
+}
+
+test('朝四面八方冲刺加跳，出不了馆，也不会卡在池沿里', () => {
   for (let deg = 0; deg < 360; deg += 5) {
     const player = newPlayer();
+    const step = watch(player, `朝 ${deg} 度`);
     turnTo(player, 0, (deg * Math.PI) / 180);
     player.press('KeyW');
     player.press('ShiftLeft');
     for (let i = 0; i < 60 * 6; i++) {
       if (i % 50 === 0) player.press('Space');
-      player.move(i % 90 === 0 ? 0.05 : FRAME); // 偶尔卡一下，那一步会迈得很大
-      const r = Math.hypot(player.pos.x, player.pos.z);
-      assert.ok(!isHallBlocked(player.pos.x, player.pos.z), `朝 ${deg} 度走进了不该进的地方`);
-      assert.ok(r > 3.45 && r < (inNiche(player.pos.x, player.pos.z) ? 13.6 : 12.4), `朝 ${deg} 度走到了离中心 ${r.toFixed(2)} 米`);
+      step(i % 90 === 0 ? 0.05 : FRAME); // 偶尔卡一下，那一步会迈得很大
     }
   }
 });
 
-test('正对水池一直往前走，能绕到对面', () => {
+test('正对水池一直往前走：跨进去、蹚水绕过中间、再跨出来', () => {
+  for (const [name, keys] of [['走', ['KeyC']], ['跑', []], ['冲刺', ['ShiftLeft']]]) {
+    for (const delta of [1 / 144, FRAME, 1 / 30, 0.05]) {
+      const player = newPlayer();
+      const step = watch(player, `${name}，每秒 ${Math.round(1 / delta)} 帧`);
+      for (const key of ['KeyW', ...keys]) player.press(key);
+      let wet = 0;
+      for (let t = 0; t < 18 && player.pos.z > -5; t += delta) {
+        step(delta);
+        if (inWater(player)) wet += delta;
+      }
+      assert.ok(wet > 0.8, `${name}，每秒 ${Math.round(1 / delta)} 帧：在水里只待了 ${wet.toFixed(2)} 秒`);
+      assert.ok(player.pos.z <= -5, `${name}，每秒 ${Math.round(1 / delta)} 帧：停在了 z = ${player.pos.z.toFixed(2)}`);
+    }
+  }
+});
+
+test('在水里走得比地上慢，上了岸又恢复', () => {
   const player = newPlayer();
   player.press('KeyW');
-  for (let i = 0; i < 60 * 8 && player.pos.z > -5; i++) player.move(FRAME);
-  assert.ok(player.pos.z <= -5, `停在了 z = ${player.pos.z.toFixed(2)}`);
+  const speeds = { land: 0, water: Infinity };
+  for (let i = 0; i < 60 * 14 && player.pos.z > -7; i++) {
+    const state = player.move(FRAME);
+    if (inWater(player) && !state.airborne) speeds.water = Math.min(speeds.water, state.speed);
+    if (player.pos.z < -5.5) speeds.land = Math.max(speeds.land, state.speed);
+  }
+  assert.ok(speeds.water < speeds.land * 0.6, `水里 ${speeds.water.toFixed(2)}，岸上 ${speeds.land.toFixed(2)}`);
+});
+
+test('顺着池边走不会掉进水里', () => {
+  for (const side of [1, -1]) {
+    const player = newPlayer();
+    player.pos.set(0, 0, RIM.outer + 0.12);
+    player.press('KeyW');
+    let yaw = 0;
+    for (let i = 0; i < 60 * 8; i++) {
+      const around = Math.atan2(player.pos.x, player.pos.z);
+      const next = around + side * (Math.PI / 2 - 0.35); // 沿着切线走，再往池子那边偏二十度
+      turnTo(player, yaw, next);
+      yaw = next;
+      player.move(FRAME);
+      assert.ok(fromCenter(player) > RIM.outer - 0.05 && player.pos.y < 0.01, `走到了离中心 ${fromCenter(player).toFixed(2)} 米`);
+    }
+  }
+});
+
+test('能跳上池沿站住，也能走下来', () => {
+  const { player, release } = newPlayerWithKeys();
+  const step = watch(player, '站池沿');
+  const run = (seconds) => { for (let i = 0; i < seconds * 60; i++) step(FRAME); };
+  player.pos.set(0, 0, 3.95);
+  player.press('Space');
+  while (player.pos.y < 0.55) step(FRAME);
+  player.press('KeyW');
+  while (player.pos.z > 3.4) step(FRAME);
+  release('KeyW');
+  run(1);
+  assert.ok(Math.abs(player.pos.y - RIM.y) < 0.01, `脚下高 ${player.pos.y.toFixed(2)} 米`);
+  player.press('KeyS');
+  run(0.8);
+  assert.ok(player.pos.y < 0.01 && fromCenter(player) > RIM.outer, `下来以后离中心 ${fromCenter(player).toFixed(2)} 米，高 ${player.pos.y.toFixed(2)} 米`);
+});
+
+test('在水池附近乱按也不会卡住，松手后总能站稳', () => {
+  let seed = 7;
+  const random = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; }; // 每次都一样的随机数，出了错能重来
+  const codes = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'Space', 'KeyC'];
+  for (let round = 0; round < 60; round++) {
+    const { player, release } = newPlayerWithKeys();
+    const step = watch(player, `第 ${round} 遍`);
+    const a = random() * Math.PI * 2;
+    player.pos.set(4 * Math.sin(a), 0, 4 * Math.cos(a));
+    for (let i = 0; i < 60 * 15; i++) {
+      if (random() < 0.12) player.press(codes[Math.floor(random() * codes.length)]);
+      if (random() < 0.08) release(codes[Math.floor(random() * 5)]);
+      if (random() < 0.05) player.look((random() - 0.5) * 500, 0);
+      if (i % 200 === 0) player.look((a + Math.PI) / 0.0045, 0); // 时不时换个大方向，免得一直贴着外墙
+      step(random() < 0.03 ? 0.05 : FRAME);
+    }
+    codes.forEach(release);
+    let state;
+    for (let i = 0; i < 90; i++) state = step(FRAME);
+    assert.ok(state.speed < 0.01 && !state.airborne, `第 ${round} 遍：松手后没停下来`);
+    const feet = player.pos.y;
+    assert.ok(feet < 0.01 || Math.abs(feet - RIM.y) < 0.01, `第 ${round} 遍：停在半空 ${feet.toFixed(2)} 米`);
+  }
 });
 
 // 把地面分成 0.2 米的格子，从开始的位置往外铺，看哪些格子到得了
@@ -124,15 +232,12 @@ test('按 C 从跑变成走，按住 Shift 是冲刺', () => {
 
 // 按一串键，每步写明按下或松开哪些、过多久；返回急停了几次。hitch：每隔几帧卡一下
 function countBrakes(steps, hitch = 0) {
-  const listeners = {};
-  globalThis.window.addEventListener = (type, fn) => { listeners[type] = fn; };
-  const player = newPlayer();
-  globalThis.window.addEventListener = () => {};
+  const { player, release } = newPlayerWithKeys();
   let brakes = 0;
   let frame = 0;
   for (const [down, up, seconds] of steps) {
     down.forEach((code) => player.press(code));
-    up.forEach((code) => listeners.keyup({ code }));
+    up.forEach(release);
     for (let t = 0; t < seconds - 1e-9;) {
       const delta = hitch && frame++ % hitch === 0 ? 0.05 : FRAME;
       if (player.move(delta).braked) brakes += 1;
@@ -156,13 +261,17 @@ test('冲刺时松手急停一次，别的松手不急停', () => {
   assert.equal(countBrakes([go, [['Space'], [], 0.7], [[], ['KeyA', 'ShiftLeft'], 1]]), 1, '落地以后又跑起来再松手');
 });
 
-test('重置会回到开始的位置', () => {
-  const player = newPlayer();
-  player.press('KeyD');
-  for (let i = 0; i < 60; i++) player.move(FRAME);
-  assert.ok(player.pos.distanceTo(SPAWN) > 1);
-  player.reset();
-  assert.ok(player.pos.distanceTo(SPAWN) < 1e-9);
+test('重置会回到开始的位置，哪怕正在跨池沿', () => {
+  for (const until of [(p) => p.pos.distanceTo(SPAWN) > 1, (p) => p.pos.y > 0.4]) {
+    const { player, release } = newPlayerWithKeys();
+    player.press('KeyW');
+    for (let i = 0; i < 600 && !until(player); i++) player.move(FRAME);
+    assert.ok(until(player), '没有走到要试的地方');
+    release('KeyW');
+    player.reset();
+    for (let i = 0; i < 30; i++) player.move(FRAME);
+    assert.ok(player.pos.distanceTo(SPAWN) < 1e-9);
+  }
 });
 
 test('跟随镜头被墙挡住时留在馆里', () => {
@@ -174,5 +283,8 @@ test('跟随镜头被墙挡住时留在馆里', () => {
       assert.ok(Math.hypot(p.x, p.z) <= 12.21, `${deg} 度时镜头离中心 ${Math.hypot(p.x, p.z).toFixed(2)} 米`);
       assert.ok(p.y >= 0.34 && p.y <= 7.21, `${deg} 度时镜头高 ${p.y.toFixed(2)} 米`);
     }
+    const low = new THREE.Vector3(2.5 * Math.sin(a), 0.1, 2.5 * Math.cos(a));
+    clampHallCamera(low);
+    assert.ok(low.y > 0.6, `${deg} 度时镜头钻进了水里`);
   }
 });

@@ -1,6 +1,6 @@
 // 自己走：键盘、摇杆、触屏按钮 → 速度和位置 → 第一人称或第三人称镜头。
 import * as THREE from 'three';
-import { clampHallCamera, isHallBlocked, slideAroundPool, SPAWN } from './hall.js';
+import { clampHallCamera, hallGround, isHallBlocked, RIM, slideAroundPool, SPAWN } from './hall.js';
 import { GAIT_SPEED } from './locomotion.js';
 
 const EYE = 1.56;
@@ -10,6 +10,7 @@ const BRAKE_DECEL = 20; // 冲刺急停滑得久一点，大约一米
 // 跳：离地到落地约 0.56 秒，升高约 0.84 米。locomotion.js 里几个跳的时间是照这个配的，改了要一起改
 const GRAVITY = 21.5;
 const JUMP = 6;
+const WADE = { walk: 0.8, run: 0.55, sprint: 0.55 }; // 在水里走得慢，乘上平时的速度
 const JOY_MAX = 34; // 摇杆能推多远，像素
 const { clamp } = THREE.MathUtils;
 
@@ -25,6 +26,8 @@ export function createPlayer({ camera, canvas }) {
   const keys = new Set();
   let velY = 0;
   let airborne = false;
+  let ground = 0; // 脚下的地有多高，站在池沿上是 0.48
+  const hop = { on: false, push: 0, x: 0, z: 0, speed: 0 }; // 跨池沿：push 是顶着池沿多久了
   let facing = 0; // 人朝哪边
   let yaw = 0; // 镜头朝哪边
   let pitch = 0;
@@ -46,7 +49,7 @@ export function createPlayer({ camera, canvas }) {
   window.addEventListener('blur', () => keys.clear());
 
   function jump() {
-    if (pos.y < 0.12 && velY <= 0) velY = JUMP;
+    if (Math.abs(pos.y - ground) < 0.12 && velY <= 0) velY = JUMP;
   }
 
   const stick = document.getElementById('walk-joystick');
@@ -120,6 +123,27 @@ export function createPlayer({ camera, canvas }) {
     return !airborne;
   }
 
+  // 正对着池沿走就跨过去，进出都一样；斜着碰到还是顺着池边走。跨的时候方向和速度定住，不会落在池沿上
+  const wading = () => pos.y < 0.3 && Math.hypot(pos.x, pos.z) < RIM.from;
+  function tryHop(delta, wants) {
+    const r = Math.hypot(pos.x, pos.z);
+    const out = (dir.x * pos.x + dir.z * pos.z) / Math.max(r, 0.01); // 1 是朝外，-1 是朝池心
+    const facesRim = r > 3.2 ? r < RIM.outer + 0.1 && out < -0.72 : r > RIM.inner - 0.1 && out > 0.6;
+    if (!wants || !facesRim || pos.y > 0.1 || velY > 0) {
+      hop.push = 0;
+      return;
+    }
+    hop.push += delta;
+    if (hop.push < 0.1) return;
+    jump();
+    Object.assign(hop, { on: true, push: 0, x: dir.x, z: dir.z, speed: clamp(speed, 2.9, 3.5) });
+  }
+  function blocked(x, z) {
+    const r = Math.hypot(x, z);
+    if (hop.on && r < RIM.outer + 0.1) return r < 1.24;
+    return isHallBlocked(x, z, pos.y);
+  }
+
   function move(delta) {
     let forward = -joy.y;
     let strafe = joy.x;
@@ -140,26 +164,46 @@ export function createPlayer({ camera, canvas }) {
       dir.z = (-Math.cos(yaw) * forward - Math.sin(yaw) * strafe) / push;
     }
     const braked = brakesNow(delta, wants); // 只在开始急停的那一帧是真
-    speed += clamp((wants ? GAIT_SPEED[gait] : 0) - speed, -(stop.sliding ? BRAKE_DECEL : DECEL) * delta, ACCEL * delta);
+    const goal = hop.on ? hop.speed : wants ? GAIT_SPEED[gait] * (wading() ? WADE[gait] : 1) : 0;
+    speed += clamp(goal - speed, -(stop.sliding ? BRAKE_DECEL : DECEL) * delta, ACCEL * delta);
+
+    if (hop.on) Object.assign(dir, { x: hop.x, z: hop.z });
+    else tryHop(delta, wants);
 
     if (speed > 0.01) {
       const step = speed * delta;
       const from = { x: pos.x, z: pos.z };
       // 两个方向分开试，贴着墙时还能沿墙走
-      if (!isHallBlocked(pos.x + dir.x * step, pos.z)) pos.x += dir.x * step;
-      if (!isHallBlocked(pos.x, pos.z + dir.z * step)) pos.z += dir.z * step;
+      if (!blocked(pos.x + dir.x * step, pos.z)) pos.x += dir.x * step;
+      if (!blocked(pos.x, pos.z + dir.z * step)) pos.z += dir.z * step;
       if (Math.hypot(pos.x - from.x, pos.z - from.z) < step * 0.4) slideAroundPool(pos, dir.x, dir.z, step * 0.8);
       const turn = Math.atan2(-dir.x, -dir.z) - facing;
       facing += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, delta * 12);
     }
 
-    if (velY > 0 || pos.y > 0) {
+    const r = Math.hypot(pos.x, pos.z);
+    ground = pos.y > RIM.y - 0.06 ? hallGround(pos.x, pos.z) : 0;
+    if (!hop.on && pos.y < RIM.y - 0.06 && r > RIM.inner && r < RIM.outer) { // 跳起来又落在池沿侧面：慢慢推到旁边，不卡在石头里
+      const to = r < 3.2 ? RIM.inner : RIM.outer;
+      const k = (r + clamp(to - r, -delta * 2.5, delta * 2.5)) / r;
+      pos.x *= k;
+      pos.z *= k;
+    }
+
+    if (velY > 0 || pos.y > ground + 0.02) {
       velY -= GRAVITY * delta;
-      pos.y = Math.max(0, pos.y + velY * delta);
-      if (pos.y === 0) velY = 0;
+      pos.y = Math.max(ground, pos.y + velY * delta);
+      if (pos.y === ground) {
+        velY = 0;
+        hop.on = false;
+      }
+    } else {
+      pos.y += (ground - pos.y) * Math.min(1, delta * 18); // 走上、走下池沿时脚下慢慢变高变低
+      velY = 0;
+      hop.on = false; // 落地那一帧离地不到两厘米时走这里，也要算跨完
     }
     const wasAirborne = airborne;
-    airborne = velY > 0.25 || pos.y > 0.14;
+    airborne = velY > 0.25 || pos.y > ground + 0.14;
     if (wasAirborne && !airborne && !wants) stop.armed = stop.sliding = false; // 落地会蹲一下接住，不再来一次急停
     return { pos, facing, velY, gait, speed, pushing: wants, braked, moving: wants || speed > 1.5, airborne };
   }
@@ -185,7 +229,8 @@ export function createPlayer({ camera, canvas }) {
 
   function reset() {
     pos.copy(SPAWN);
-    velY = speed = facing = yaw = 0;
+    velY = speed = facing = yaw = ground = 0;
+    Object.assign(hop, { on: false, push: 0 });
     Object.assign(stop, { sinceSprint: 1, armed: false });
   }
 

@@ -43,7 +43,19 @@ if (!isSoftwareGpu) {
 const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.14, 0.35, 1.12);
 composer.addPass(new RenderPass(scene, camera));
 composer.addPass(bloom);
-composer.addPass(new OutputPass());
+// 光晕本来要先叠回大图、再整张出图。大图带抗锯齿，多叠一次在集成显卡上要四毫秒，所以改成出图时一起加，结果一样
+const output = new OutputPass();
+const lastLine = 'gl_FragColor = texture2D( tDiffuse, vUv );';
+if (output.material.fragmentShader.includes(lastLine)) { // three.js 换了版本对不上时，照原来的办法叠
+  const quad = bloom.fsQuad;
+  const draw = quad.render.bind(quad);
+  quad.render = (r) => { if (quad.material !== bloom.blendMaterial) draw(r); };
+  output.material.uniforms.tBloom = { value: bloom.renderTargetsHorizontal[0].texture };
+  output.material.fragmentShader = output.material.fragmentShader
+    .replace('uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse, tBloom;')
+    .replace(lastLine, 'vec4 glow = texture2D( tBloom, vUv );\n\t\t\tgl_FragColor = texture2D( tDiffuse, vUv ) + vec4( glow.rgb * glow.a, 0.0 );');
+}
+composer.addPass(output);
 // 加进来时光晕会被设成整屏大小，看不出差别，白费约两成时间，所以改成一半
 const fitBloom = () => bloom.setSize(Math.max(1, Math.floor(window.innerWidth / 2)), Math.max(1, Math.floor(window.innerHeight / 2)));
 fitBloom();

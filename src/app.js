@@ -19,13 +19,16 @@ const hasTouch = navigator.maxTouchPoints > 0;
 const hall = createHall({ renderer, scene, exhibits: EXHIBITS, groups: GROUPS, lowPower: isSoftwareGpu });
 const overview = createOverview({ camera, canvas });
 const player = createPlayer({ camera, canvas });
-const avatar = createAvatar({ scene, camera, warmUp, onChange: showHint });
+const avatar = createAvatar({ scene, camera, warmUp, prepare: (vrm) => hall.water?.soak(vrm), onChange: showHint });
 let mode = 'overview'; // overview 全景 | first 第一人称 | third 第三人称
 
 // 展厅文件已经由 hall-files.js 下好了，三维库要的时候直接给它
 const manager = new THREE.LoadingManager();
 manager.setURLModifier(localUrl);
 const loader = new GLTFLoader(manager).setDRACOLoader(new DRACOLoader(manager).setDecoderPath('/draco/'));
+
+// 水的显卡程序趁展厅文件还在下就先备着。没备好也能用，只是第一次踩进水时会停一下
+passesReady.then(() => hall.water?.prepare(compileInBackground)).catch(() => {});
 
 let shown = false; // 摆好之前不画，省得白白准备一遍画面
 export async function openHall() {
@@ -349,6 +352,22 @@ window.addEventListener('resize', () => {
   if (mode === 'overview') overview.show(overview.focused); // 手机横竖屏切换后重新对准
 });
 
+// ---------------------------------------------------------------- 水池：把人和腿的位置交给水
+const fall = { y: 0, velY: 0 }; // 上一帧脚的高度和下落速度
+function stepWater(delta, state) {
+  if (!hall.water) return;
+  const legs = state && avatar.legs();
+  let body = null;
+  if (legs) {
+    const { pos } = state;
+    const velY = Math.min(state.velY, fall.velY); // 帧数低时一帧就落到底，速度已经清零，要用上一帧的
+    const landed = fall.y > 0.3 && pos.y <= 0.3 && velY < -1.5;
+    body = { x: pos.x, z: pos.z, top: pos.y + 1.75, legs, hit: landed ? Math.min(1.25, -velY / 4.6) : 0 };
+  }
+  Object.assign(fall, { y: state ? state.pos.y : 0, velY: state ? state.velY : 0 });
+  hall.water.update(delta, body, scene, camera, avatar.root);
+}
+
 // ---------------------------------------------------------------- 每帧
 const clock = new THREE.Clock();
 const fps = { frames: 0, since: performance.now() };
@@ -368,12 +387,14 @@ renderer.setAnimationLoop(() => {
     day += (Number(wantDay) - day) * Math.min(1, delta * 4.5);
     light();
   }
+  let walker = null; // 第三人称才看得到人，才有腿推水
   if (mode === 'overview') overview.update();
   else {
     const state = player.move(delta);
     if (mode === 'first') player.firstPerson(elapsed, state.moving);
     else {
       avatar.update(delta, elapsed, state);
+      walker = state;
       player.thirdPerson();
     }
     if (videoOn() && videoDistance() > videoLeash) video.stop();
@@ -382,9 +403,10 @@ renderer.setAnimationLoop(() => {
   if (!tooltip.classList.contains('hidden') && camera.position.distanceTo(tooltipFrom) > 0.3) hideTooltip();
   dust.rotation.y = elapsed * 0.025;
   hall.update(elapsed);
+  stepWater(delta, walker);
   renderView();
 });
 showHint();
 
 // 开发时在控制台里看状态、摆镜头用，打包后没有
-if (import.meta.env.DEV) window.hallDebug = { scene, camera, player, avatar, overview, quality };
+if (import.meta.env.DEV) window.hallDebug = { scene, camera, player, avatar, overview, quality, hall };

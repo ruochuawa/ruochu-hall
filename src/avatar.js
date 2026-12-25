@@ -13,7 +13,11 @@ import { createWind } from './wind.js';
 const SETTLE_STEPS = 45;
 const HIP_SHARE = 0.8; // 跳起和落地时，弹簧的参照点跟着胯走多少（见 createSpringFrames）
 
-export function createAvatar({ scene, camera, warmUp, onChange }) {
+// 腿推开水要用的骨头：两条腿，各从胯到脚尖
+const LEG_BONES = ['left', 'right'].map((side) => ['UpperLeg', 'LowerLeg', 'Foot', 'Toes'].map((part) => side + part));
+
+// prepare：模型下好后、换上之前，还有别的地方要改它的材质时用
+export function createAvatar({ scene, camera, warmUp, prepare, onChange }) {
   const root = new THREE.Group();
   root.visible = false;
   scene.add(root);
@@ -43,6 +47,7 @@ export function createAvatar({ scene, camera, warmUp, onChange }) {
       VRMUtils.rotateVRM0(vrm);
       const updateEyes = applyToon(vrm, CHARACTER.look);
       vrm.scene.traverse((o) => { o.frustumCulled = false; });
+      prepare?.(vrm);
       await warmUp(vrm.scene).catch((err) => console.warn('角色没能提前备好，换上时可能会顿一下', err));
       body = dress(vrm, updateEyes);
       standIn.group.visible = false;
@@ -174,7 +179,23 @@ export function createAvatar({ scene, camera, warmUp, onChange }) {
     body.skirt.update(delta); // 弹簧算完以后再把裙子搭到腿上
   }
 
-  return { root, load, update, resetSprings, get status() { return status; } };
+  // 两条腿现在在哪（胯、膝盖、脚踝、脚尖的位置），水要按这个推开。还是方块小人时没有
+  const legSpots = LEG_BONES.map((names) => names.map(() => new THREE.Vector3()));
+  function legs() {
+    if (!body) return null;
+    const { vrm } = body;
+    return LEG_BONES.map((names, i) => {
+      const bones = names.map((name) => vrm.humanoid.getRawBoneNode(name));
+      if (!bones[2]) return null;
+      bones.forEach((bone, k) => {
+        if (bone) legSpots[i][k].setFromMatrixPosition(bone.matrixWorld);
+        else legSpots[i][k].copy(legSpots[i][2]); // 有的模型没有脚尖那根骨头
+      });
+      return legSpots[i];
+    });
+  }
+
+  return { root, load, update, legs, resetSprings, get status() { return status; } };
 }
 
 // 弹簧的惯性是相对它的参照点（一般是模型的根）算的。落地猛地一蹲，胯往下走而根不动，头发和裙子就整个往上翻。
